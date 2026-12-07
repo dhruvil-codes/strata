@@ -82,11 +82,11 @@ function Summary({children, status}: {children: ReactNode; status?: 'warn' | 'fa
 
 function CollapsibleTrigger({className, children, caret = true, size = 'default', summary, summaryStatus, ...props}: TriggerProps) {
   const group = useContext(GroupContext);
-  if (group) return <AccordionPrimitive.Header data-slot="collapsible-header" className="flex">
+  if (group) return <AccordionPrimitive.Header data-slot="collapsible-header" className="flex min-w-0">
     <AccordionPrimitive.Trigger
       data-slot="collapsible-trigger"
       className={cn(
-        'group/collapsible-trigger flex min-h-(--row) flex-1 items-center gap-2 px-3 py-2 text-start type-label text-text-1',
+        'group/collapsible-trigger flex min-h-(--row) min-w-0 flex-1 items-center gap-2 px-3 py-2 text-start type-label text-text-1',
         'hover:not-data-disabled:bg-hover data-disabled:cursor-not-allowed data-disabled:text-text-disabled',
         'focus-visible:focus-ring-inset',
         'group-data-[variant=plain]/collapsible-group:px-0 group-data-[variant=plain]/collapsible-group:hover:not-data-disabled:bg-transparent',
