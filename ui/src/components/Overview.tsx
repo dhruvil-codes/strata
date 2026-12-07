@@ -318,8 +318,9 @@ export function Overview({ theme, onOpenDebugger, onOpenAgentModal }: OverviewPr
             Local graph memory without running a database server.
           </h3>
           <p className="max-w-2xl type-body-sm text-text-2">
-            Zero cloud lock-in, zero extra LLM extraction cost, and zero external Neo4j server,
-            powered by embedded Relate.
+            Strata embeds Relate by Neo4j in a single local .rl file. Your active coding agent
+            records memories directly during tool use, skipping hosted accounts and extra extraction
+            bills.
           </p>
         </div>
 
