@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=77.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "strata-db"
+version = "0.1.0"
+description = "Local-first bitemporal memory graph and time-travel debugger for coding agents, powered by Relate by Neo4j."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = [
+  "relate-db>=1.5.0",
+  "fastapi>=0.115.0",
+  "uvicorn>=0.32.0",
+  "mcp>=1.0.0",
+  "typer>=0.12.0",
+  "pydantic>=2.0.0",
+  "httpx>=0.27.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0.0",
+]
+
+[project.scripts]
+strata = "strata.cli:app"
+
+[tool.setuptools.packages.find]
+include = ["strata*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
