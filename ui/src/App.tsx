@@ -314,6 +314,7 @@ export default function App() {
               error={error}
               onOpenDebugger={() => handleViewChange('debugger')}
               onOpenSwitcher={() => setStoreSwitcherOpen(true)}
+              onOpenAgentModal={() => setAgentModalOpen(true)}
             />
           ) : (
             <>
