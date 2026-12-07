@@ -1,4 +1,4 @@
-"""Zero-flag Typer CLI for Strata."""
+"""Zero-flag Typer CLI for Strata with minimal Rich terminal output."""
 
 from __future__ import annotations
 
@@ -6,10 +6,14 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import threading
 from typing import Any
 import webbrowser
 
+from rich import box
+from rich.console import Console
+from rich.table import Table
 import typer
 import uvicorn
 
@@ -33,9 +37,10 @@ AGENT_DIRECTIVE = f"""{SENTINEL_BEGIN}
 This repository uses Strata (`./strata.rl`) for bitemporal project memory.
 Read `SKILL.md` for full instructions:
 - Call `strata_recall` before changing architecture, configs, auth, or API integrations.
-- Call `strata_remember` after confirming conventions, root causes, or architectural facts (include `tool` and `source`).
+- Prefer `strata_remember_batch` (or `strata batch`) to save multiple facts and linked decisions in one fast transaction; use `strata_remember` for single facts (always include `tool` and `source`).
 - Call `strata_record_decision` when making concrete code/config changes based on recalled facts.
 - Call `strata_trace` and `strata_quarantine` when a remembered fact turns out to be wrong.
+- When reporting back to the user, summarize saved or recalled memories in plain English grouped by component (do not dump raw `fact_xxxx` IDs unless asked).
 {SENTINEL_END}
 """
 
@@ -46,38 +51,56 @@ description: Bitemporal memory graph and provenance debugger for coding agents (
 
 # Strata Memory Protocol
 
-Use Strata to store, recall, trace, and quarantine project facts in the local `./strata.rl` graph.
+Store, recall, trace, and quarantine project facts in `./strata.rl`.
 
-## When to call each tool
+## Workflow
 
-1. **Before changing architecture, configs, auth, or API integrations**, call `strata_recall(query=..., entity=...)` to inspect active facts and their provenance.
-2. **After discovering a project convention, fixing a bug, or confirming a system behavior**, call `strata_remember(entity, slot, text, tool, source)` with:
-   - `entity`: canonical component/service name (e.g., `"PaymentService"`).
-   - `slot`: stable key holding one active fact at a time (e.g., `"paymentservice/auth_mode"`).
-   - `text`: clear, self-contained fact statement.
-   - `tool`: the tool that produced the evidence (e.g., `"Read"`, `"FetchUrl"`, `"Execute"`).
-   - `source`: exact file path, URL, or command that backs the fact (e.g., `"docs/auth.md"`).
-3. **When making a concrete code or config change based on recalled facts**, call `strata_record_decision(summary, fact_ids)` with the IDs of the facts you relied on.
-4. **When a remembered fact turns out to be stale, wrong, or misleading**, call `strata_trace(node_id)` to see the root `Episode` and every `Decision` affected, then call `strata_quarantine(target_id, reason)` to reject the bad episode, flag poisoned decisions, and restore the prior valid fact.
+1. **Recall before editing.** Before changing architecture, configs, auth, or API integrations, call `strata_recall(query=..., entity=...)` (optional `as_of` ISO-8601 UTC timestamp) to check active memories and where they came from.
+2. **Batch multiple memories in one call.** When recording two or more facts or facts with linked decisions, prefer `strata_remember_batch(facts, decisions=...)` (or `strata batch`). It writes everything in a single fast transaction, deduplicates shared sources, and lets decisions link via `fact_refs` or `fact_slots`.
+3. **Remember single facts with provenance.** For one-off facts, call `strata_remember(entity, slot, text, tool, source)` (optional `valid_from`):
+   - `entity`: component or service name (for example, `"PaymentService"`).
+   - `slot`: stable key holding one current memory at a time (for example, `"paymentservice/auth_mode"`). Writing to an existing slot supersedes the prior version without deleting it.
+   - `text`: concrete, self-contained statement of the fact.
+   - `tool`: tool that produced the evidence (for example, `"Read"`, `"FetchUrl"`, `"Execute"`).
+   - `source`: exact file path, URL, or command backing the claim (for example, `"docs/auth.md"`).
+4. **Link code decisions to memories.** When making a code or config change based on recalled memories, call `strata_record_decision(summary, fact_ids)` (or pass `decisions` inside `strata_remember_batch`).
+5. **Trace and quarantine bad memories.** If a stored fact turns out to be stale or wrong, call `strata_trace(node_id)` to find its root source and every affected decision, then call `strata_quarantine(target_id, reason)` to reject that source, flag affected decisions, and restore the prior valid version.
+6. **Report back in plain English.** When summarizing saved or recalled memories for the user, group points by component in plain English. Do not dump raw internal IDs (`fact_xxxx`, `ep_xxxx`, `dec_xxxx`) unless the user specifically asks for them.
 
-## CLI equivalents
+## CLI fallback
 
-If MCP tools are unavailable, use the JSON CLI directly:
+When MCP tools are not wired up, run the CLI directly (auto-outputs JSON when piped, or pass `--json` / `--pretty`):
 
-- `strata recall --entity PaymentService`
-- `strata remember --entity PaymentService --slot paymentservice/auth_mode --text "..." --tool Read --source docs/auth.md`
-- `strata trace <fact_or_decision_id>`
-- `strata quarantine <fact_or_episode_id> --reason "..."`
+```bash
+strata status
+strata recall --entity PaymentService
+strata batch --file memories.json
+strata remember --entity PaymentService --slot paymentservice/auth_mode --text "..." --tool Read --source docs/auth.md
+strata decision --summary "..." --fact-id <fact_id>
+strata trace <fact_or_decision_id>
+strata quarantine <fact_or_episode_id> --reason "..."
+```
 """
 
 MCP_SERVER_ENTRY = {"command": "strata", "args": ["mcp"]}
 
 
-def _emit(payload: Any, as_json: bool = True) -> None:
-    if as_json:
-        typer.echo(json.dumps(payload, indent=2))
-    else:
-        typer.echo(str(payload))
+def _console() -> Console:
+    return Console(highlight=False)
+
+
+def _should_render_pretty(as_json: bool | None, pretty: bool) -> bool:
+    if pretty:
+        return True
+    if as_json is True:
+        return False
+    if as_json is False:
+        return True
+    return bool(sys.stdout.isatty())
+
+
+def _emit_json(payload: Any) -> None:
+    typer.echo(json.dumps(payload, indent=2))
 
 
 def _resolve_db(db: str | None) -> Path:
@@ -216,6 +239,7 @@ def _detect_agents(project_dir: Path, home_dir: Path | None = None) -> list[str]
             [
                 project_dir / ".antigravity",
                 home / ".antigravity",
+                home / ".gemini" / "antigravity",
             ],
             "antigravity",
             False,
@@ -227,6 +251,130 @@ def _detect_agents(project_dir: Path, home_dir: Path | None = None) -> list[str]
             detected.append(name)
 
     return detected
+
+
+def _merge_global_mcp_configs(home_dir: Path | None = None) -> list[tuple[str, str]]:
+    """Merge Strata MCP entry into detected user-global configs only when parent dirs exist."""
+    home = home_dir if home_dir is not None else Path.home()
+    results: list[tuple[str, str]] = []
+
+    antigravity_dir = home / ".gemini" / "antigravity"
+    if antigravity_dir.is_dir():
+        target = antigravity_dir / "mcp_config.json"
+        results.append(("~/.gemini/antigravity/mcp_config.json", _merge_mcp_json(target)))
+
+    claude_dir = home / ".claude"
+    claude_json = home / ".claude.json"
+    if claude_dir.is_dir() or claude_json.is_file():
+        results.append(("~/.claude.json", _merge_mcp_json(claude_json)))
+
+    cursor_dir = home / ".cursor"
+    if cursor_dir.is_dir():
+        target = cursor_dir / "mcp.json"
+        results.append(("~/.cursor/mcp.json", _merge_mcp_json(target)))
+
+    return results
+
+
+def _render_status_pretty(data: dict[str, Any]) -> None:
+    console = _console()
+    mode_label = (
+        f"Running server ({data['server_url']})"
+        if data.get("mode") == "server" and data.get("server_url")
+        else "Local file"
+    )
+    console.print(f"[green]✓[/green] [bold]Strata Store[/bold]  {data['db_path']}")
+    console.print(f"  [dim]Mode:[/dim] {mode_label}  [dim]Last update:[/dim] {data.get('last_recorded_at') or 'none'}")
+
+    counts = data.get("counts") or {}
+    table = Table(box=box.SIMPLE_HEAD, show_header=True, pad_edge=False)
+    table.add_column("Metric", style="dim")
+    table.add_column("Count", justify="right")
+
+    rows = [
+        ("Components", counts.get("entities", 0)),
+        ("Sources", counts.get("episodes", 0)),
+        ("Current Memories", counts.get("facts_active", 0)),
+        ("Old Versions", counts.get("facts_superseded", 0)),
+        ("Rejected", counts.get("facts_quarantined", 0)),
+        ("Code Decisions", counts.get("decisions_ok", 0)),
+        ("Affected Decisions", counts.get("decisions_poisoned", 0)),
+        ("Quarantine Reviews", counts.get("reviews", 0)),
+    ]
+    for label, val in rows:
+        table.add_row(label, str(val))
+    console.print(table)
+
+
+def _render_recall_pretty(data: dict[str, Any]) -> None:
+    console = _console()
+    facts = data.get("facts") or []
+    as_of = data.get("as_of")
+    header = f"[bold]Memories[/bold] ({len(facts)})"
+    if as_of:
+        header += f" [dim]as of {as_of}[/dim]"
+    console.print(header)
+
+    if not facts:
+        console.print("  [dim]No matching memories found.[/dim]")
+        return
+
+    table = Table(box=box.SIMPLE_HEAD, show_header=True, pad_edge=False)
+    table.add_column("Component", style="bold")
+    table.add_column("Slot", style="dim")
+    table.add_column("Memory")
+    table.add_column("Source", style="dim")
+
+    for f in facts:
+        about = f.get("about") or []
+        comp = ", ".join(a.get("name") or a.get("key") or "" for a in about) or "General"
+        ep = f.get("from_episode") or {}
+        src = ep.get("source") or ""
+        table.add_row(comp, str(f.get("slot") or ""), str(f.get("text") or ""), str(src))
+    console.print(table)
+
+
+def _render_trace_pretty(data: dict[str, Any]) -> None:
+    console = _console()
+    kind_map = {"Decision": "Code Decision", "Fact": "Memory", "Episode": "Source"}
+    target_label = kind_map.get(str(data.get("target_kind") or ""), str(data.get("target_kind") or ""))
+    console.print(f"[bold]Trace[/bold]  {target_label} [dim]{data.get('target_id')}[/dim]")
+
+    root_ep = data.get("root_episode")
+    if root_ep:
+        console.print(
+            f"  [dim]Learned from:[/dim] {root_ep.get('source')} "
+            f"[dim]({root_ep.get('tool')}, {root_ep.get('at')})[/dim]"
+        )
+
+    facts = data.get("facts") or []
+    console.print(f"  [dim]Memories from this source ({len(facts)}):[/dim]")
+    for f in facts:
+        console.print(f"    - [{f.get('status')}] {f.get('slot')}: {f.get('text')}")
+
+    decisions = data.get("decisions") or []
+    console.print(f"  [dim]Affected code decisions ({len(decisions)}):[/dim]")
+    if not decisions:
+        console.print("    [dim]none[/dim]")
+    for d in decisions:
+        console.print(f"    - [{d.get('status')}] {d.get('summary')}")
+
+    chain = data.get("supersedes_chain") or []
+    if len(chain) > 1:
+        console.print(f"  [dim]Version history ({len(chain)}):[/dim]")
+        for f in chain:
+            console.print(f"    - [{f.get('status')}] {f.get('recorded_at')}  {f.get('text')}")
+
+
+def _render_batch_pretty(data: dict[str, Any]) -> None:
+    console = _console()
+    counts = data.get("counts") or {}
+    console.print(
+        f"[green]✓[/green] Saved [bold]{counts.get('facts_created', 0)}[/bold] memories, "
+        f"[bold]{counts.get('decisions_created', 0)}[/bold] decisions "
+        f"[dim]({counts.get('episodes_created', 0)} sources, "
+        f"{counts.get('superseded', 0)} superseded, {data.get('elapsed_ms', 0)} ms)[/dim]"
+    )
 
 
 def _run_server(
@@ -245,7 +393,7 @@ def _run_server(
         raise typer.Exit(code=5) from exc
 
     url = f"http://{host}:{port}"
-    typer.echo(f"Strata serving {db_path} at {url}")
+    _console().print(f"[green]✓[/green] [bold]Strata[/bold] serving {db_path} at {url}")
 
     should_open = open_browser and not os.environ.get("CI") and not os.environ.get("NO_BROWSER")
     if should_open:
@@ -298,6 +446,11 @@ def install_cmd(
         None,
         "--db",
         help="Path to the .rl database file (default: <project-dir>/strata.rl).",
+    ),
+    local_only: bool = typer.Option(
+        False,
+        "--local-only",
+        help="Only configure project-local files and skip global $HOME agent configs.",
     ),
 ) -> None:
     """Initialize ./strata.rl, write SKILL.md, and configure detected coding agents."""
@@ -359,24 +512,53 @@ def install_cmd(
     if agents_md.exists() or "Codex" in detected:
         actions.append(("AGENTS.md", _upsert_sentinel_block(agents_md)))
 
-    typer.echo(f"Initialized Strata database: {db_path}")
-    if detected:
-        typer.echo(f"Detected coding agents: {', '.join(detected)}")
-    else:
-        typer.echo("Detected coding agents: none locally (configured project .mcp.json and .cursor/mcp.json)")
+    # Global MCP configs (only when parent directories already exist under $HOME).
+    global_actions: list[tuple[str, str]] = []
+    if not local_only:
+        global_actions = _merge_global_mcp_configs()
 
-    typer.echo("Project files:")
-    for rel, status in actions:
-        typer.echo(f"  - {rel}: {status}")
+    console = _console()
+    console.print(f"[green]✓[/green] [bold]Store[/bold]   {db_path}")
+    if detected:
+        console.print(f"[green]✓[/green] Detected coding agents: {', '.join(detected)}")
+    else:
+        console.print("[green]✓[/green] Detected coding agents: none locally (configured .mcp.json, .cursor/mcp.json)")
+
+    changed = [(p, st) for p, st in [*actions, *global_actions] if st in ("created", "updated")]
+    if changed:
+        summary = ", ".join(f"{p} ({st})" for p, st in changed)
+        console.print(f"[green]✓[/green] [bold]Updated[/bold] {summary}")
+    else:
+        console.print("  [dim]All configs already up to date.[/dim]")
 
     if "Codex" in detected:
-        typer.echo("Codex MCP registration: codex mcp add strata -- strata mcp")
+        console.print("  [dim]Codex MCP:[/dim] codex mcp add strata -- strata mcp")
     if "Windsurf" in detected:
-        typer.echo('Windsurf global MCP entry: {"mcpServers": {"strata": {"command": "strata", "args": ["mcp"]}}}')
-    if "Antigravity" in detected:
-        typer.echo("Antigravity: uses ./.mcp.json and ./SKILL.md automatically.")
+        console.print('  [dim]Windsurf MCP:[/dim] {"mcpServers": {"strata": {"command": "strata", "args": ["mcp"]}}}')
 
-    typer.echo("Next step: run `strata` to launch the Strata web UI and API.")
+    console.print("[dim]Next:[/dim] run [bold]strata[/bold] to open the memory explorer.")
+
+
+@app.command("status")
+def status_cmd(
+    db: str | None = typer.Option(None, "--db", help="Path to the .rl database file."),
+    url: str | None = typer.Option(None, "--url", help="Running Strata server URL."),
+    as_json: bool | None = typer.Option(None, "--json/--no-json", help="Output raw JSON."),
+    pretty: bool = typer.Option(False, "--pretty", help="Render formatted Rich terminal output."),
+) -> None:
+    """Show active store path, connection mode, and memory counts."""
+    try:
+        result = _client(db, url).status()
+        if _should_render_pretty(as_json, pretty):
+            _render_status_pretty(result)
+        else:
+            _emit_json(result)
+    except StorageLockedError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=5) from exc
+    except (ValueError, LookupError, RuntimeError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
 
 
 @app.command("mcp")
@@ -390,6 +572,86 @@ def mcp_cmd(
 
 def _client(db: str | None, url: str | None) -> StrataProxyClient:
     return StrataProxyClient(db_path=db, server_url=url)
+
+
+@app.command("batch")
+def batch_cmd(
+    file: Path | None = typer.Option(
+        None,
+        "--file",
+        "-f",
+        help="Path to a JSON batch file (reads stdin when omitted).",
+    ),
+    session: str = typer.Option("default", "--session", help="Default session identifier."),
+    tool: str = typer.Option("cli", "--tool", help="Default tool name."),
+    source: str = typer.Option("cli", "--source", help="Default source reference."),
+    kind: str = typer.Option("tool_call", "--kind", help="Default episode kind."),
+    recorded_at: str | None = typer.Option(None, "--recorded-at", help="Default ISO-8601 UTC timestamp."),
+    db: str | None = typer.Option(None, "--db", help="Path to the .rl database file."),
+    url: str | None = typer.Option(None, "--url", help="Running Strata server URL."),
+    as_json: bool | None = typer.Option(None, "--json/--no-json", help="Output raw JSON."),
+    pretty: bool = typer.Option(False, "--pretty", help="Render formatted Rich terminal output."),
+) -> None:
+    """Record a batch of facts and optional linked decisions in one transaction."""
+    try:
+        if file is not None:
+            raw_text = file.expanduser().read_text(encoding="utf-8")
+        else:
+            raw_text = sys.stdin.read()
+    except OSError as exc:
+        typer.echo(f"Failed to read batch input: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    if not raw_text.strip():
+        typer.echo("Batch input is empty. Pass --file <path.json> or pipe JSON to stdin.", err=True)
+        raise typer.Exit(code=1)
+
+    try:
+        parsed = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        typer.echo(f"Invalid JSON batch payload: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    if isinstance(parsed, list):
+        facts = parsed
+        decisions = []
+        batch_session = session
+        batch_tool = tool
+        batch_source = source
+        batch_kind = kind
+        batch_recorded_at = recorded_at
+    elif isinstance(parsed, dict):
+        facts = parsed.get("facts", [])
+        decisions = parsed.get("decisions", [])
+        batch_session = parsed.get("session", session)
+        batch_tool = parsed.get("tool", tool)
+        batch_source = parsed.get("source", source)
+        batch_kind = parsed.get("kind", kind)
+        batch_recorded_at = parsed.get("recorded_at", recorded_at)
+    else:
+        typer.echo("Batch payload must be a JSON object ({facts, decisions}) or a JSON array of facts.", err=True)
+        raise typer.Exit(code=1)
+
+    try:
+        result = _client(db, url).remember_batch(
+            facts=facts,
+            decisions=decisions,
+            session=batch_session,
+            tool=batch_tool,
+            source=batch_source,
+            kind=batch_kind,
+            recorded_at=batch_recorded_at,
+        )
+        if _should_render_pretty(as_json, pretty):
+            _render_batch_pretty(result)
+        else:
+            _emit_json(result)
+    except StorageLockedError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=5) from exc
+    except (ValueError, LookupError, RuntimeError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
 
 
 @app.command("remember")
@@ -406,7 +668,8 @@ def remember_cmd(
     entity_kind: str = typer.Option("component", "--entity-kind", help="Entity kind (service|module|component)."),
     db: str | None = typer.Option(None, "--db", help="Path to the .rl database file."),
     url: str | None = typer.Option(None, "--url", help="Running Strata server URL."),
-    as_json: bool = typer.Option(True, "--json/--no-json", help="Output JSON."),
+    as_json: bool | None = typer.Option(None, "--json/--no-json", help="Output raw JSON."),
+    pretty: bool = typer.Option(False, "--pretty", help="Render formatted Rich terminal output."),
 ) -> None:
     """Record a fact with provenance in Strata."""
     try:
@@ -422,7 +685,15 @@ def remember_cmd(
             recorded_at=recorded_at,
             entity_kind=entity_kind,
         )
-        _emit(result, as_json=as_json)
+        if _should_render_pretty(as_json, pretty):
+            suffix = (
+                f" [dim](superseded {result['superseded_fact_id']})[/dim]"
+                if result.get("superseded_fact_id")
+                else ""
+            )
+            _console().print(f"[green]✓[/green] Saved [bold]{result['slot']}[/bold]{suffix}")
+        else:
+            _emit_json(result)
     except StorageLockedError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=5) from exc
@@ -439,12 +710,16 @@ def recall_cmd(
     limit: int = typer.Option(20, "--limit", help="Maximum number of facts to return."),
     db: str | None = typer.Option(None, "--db", help="Path to the .rl database file."),
     url: str | None = typer.Option(None, "--url", help="Running Strata server URL."),
-    as_json: bool = typer.Option(True, "--json/--no-json", help="Output JSON."),
+    as_json: bool | None = typer.Option(None, "--json/--no-json", help="Output raw JSON."),
+    pretty: bool = typer.Option(False, "--pretty", help="Render formatted Rich terminal output."),
 ) -> None:
     """Recall active (or historical) facts from Strata."""
     try:
         result = _client(db, url).recall(query=query, entity=entity, as_of=as_of, limit=limit)
-        _emit(result, as_json=as_json)
+        if _should_render_pretty(as_json, pretty):
+            _render_recall_pretty(result)
+        else:
+            _emit_json(result)
     except StorageLockedError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=5) from exc
@@ -460,12 +735,19 @@ def decision_cmd(
     at: str | None = typer.Option(None, "--at", help="ISO-8601 UTC timestamp."),
     db: str | None = typer.Option(None, "--db", help="Path to the .rl database file."),
     url: str | None = typer.Option(None, "--url", help="Running Strata server URL."),
-    as_json: bool = typer.Option(True, "--json/--no-json", help="Output JSON."),
+    as_json: bool | None = typer.Option(None, "--json/--no-json", help="Output raw JSON."),
+    pretty: bool = typer.Option(False, "--pretty", help="Render formatted Rich terminal output."),
 ) -> None:
     """Record a decision linked to one or more remembered facts."""
     try:
         result = _client(db, url).record_decision(summary=summary, fact_ids=list(fact_id), at=at)
-        _emit(result, as_json=as_json)
+        if _should_render_pretty(as_json, pretty):
+            _console().print(
+                f"[green]✓[/green] Recorded decision [dim]{result['decision_id']}[/dim] "
+                f"({result['status']}, {len(result['fact_ids'])} linked memories)"
+            )
+        else:
+            _emit_json(result)
     except StorageLockedError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=5) from exc
@@ -479,12 +761,16 @@ def trace_cmd(
     node_id: str = typer.Argument(..., help="Decision, Fact, or Episode ID to trace."),
     db: str | None = typer.Option(None, "--db", help="Path to the .rl database file."),
     url: str | None = typer.Option(None, "--url", help="Running Strata server URL."),
-    as_json: bool = typer.Option(True, "--json/--no-json", help="Output JSON."),
+    as_json: bool | None = typer.Option(None, "--json/--no-json", help="Output raw JSON."),
+    pretty: bool = typer.Option(False, "--pretty", help="Render formatted Rich terminal output."),
 ) -> None:
     """Trace a Decision, Fact, or Episode to its root cause and blast radius."""
     try:
         result = _client(db, url).trace(node_id)
-        _emit(result, as_json=as_json)
+        if _should_render_pretty(as_json, pretty):
+            _render_trace_pretty(result)
+        else:
+            _emit_json(result)
     except StorageLockedError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=5) from exc
@@ -500,12 +786,20 @@ def quarantine_cmd(
     by: str = typer.Option("human", "--by", help="Reviewer name."),
     db: str | None = typer.Option(None, "--db", help="Path to the .rl database file."),
     url: str | None = typer.Option(None, "--url", help="Running Strata server URL."),
-    as_json: bool = typer.Option(True, "--json/--no-json", help="Output JSON."),
+    as_json: bool | None = typer.Option(None, "--json/--no-json", help="Output raw JSON."),
+    pretty: bool = typer.Option(False, "--pretty", help="Render formatted Rich terminal output."),
 ) -> None:
     """Quarantine an Episode or Fact, poison dependent Decisions, and restore prior Facts."""
     try:
         result = _client(db, url).quarantine(target_id=target_id, reason=reason, by=by)
-        _emit(result, as_json=as_json)
+        if _should_render_pretty(as_json, pretty):
+            _console().print(
+                f"[green]✓[/green] Quarantined {len(result['quarantined_facts'])} memories, "
+                f"flagged {len(result['poisoned_decisions'])} decisions, "
+                f"restored {len(result['restored_facts'])} prior memories."
+            )
+        else:
+            _emit_json(result)
     except StorageLockedError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=5) from exc

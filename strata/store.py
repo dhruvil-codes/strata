@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+import time
 from typing import Any
 import uuid
 
@@ -221,6 +222,359 @@ class StrataStore:
             }
 
         return self._worker.tx(_op)
+
+    def remember_batch(
+        self,
+        facts: list[dict[str, Any]],
+        decisions: list[dict[str, Any]] | None = None,
+        *,
+        session: str = "default",
+        tool: str = "agent",
+        source: str = "session",
+        kind: str = "tool_call",
+        recorded_at: str | None = None,
+    ) -> dict[str, Any]:
+        """Record multiple Facts and optional linked Decisions in one atomic transaction."""
+        if not isinstance(facts, list):
+            raise ValueError("facts must be a list of fact objects")
+        decision_items = decisions if decisions is not None else []
+        if not isinstance(decision_items, list):
+            raise ValueError("decisions must be a list of decision objects")
+
+        t0 = time.perf_counter()
+        batch_rec_ts = normalize_ts(recorded_at) if recorded_at is not None else utc_now_iso()
+
+        normalized_facts: list[dict[str, Any]] = []
+        seen_refs: set[str] = set()
+        for idx, raw in enumerate(facts):
+            if not isinstance(raw, dict):
+                raise ValueError(f"facts[{idx}] must be an object")
+            entity_name = str(raw.get("entity", "")).strip()
+            slot_key = str(raw.get("slot", "")).strip().lower()
+            fact_text = str(raw.get("text", "")).strip()
+            if not entity_name:
+                raise ValueError(f"facts[{idx}].entity must be non-empty")
+            if not slot_key:
+                raise ValueError(f"facts[{idx}].slot must be non-empty")
+            if not fact_text:
+                raise ValueError(f"facts[{idx}].text must be non-empty")
+
+            raw_ref = raw.get("ref")
+            item_ref = str(raw_ref).strip() if raw_ref is not None and str(raw_ref).strip() else None
+            if item_ref is not None:
+                if item_ref in seen_refs:
+                    raise ValueError(f"Duplicate fact ref in batch: {item_ref!r}")
+                seen_refs.add(item_ref)
+
+            item_rec_ts = (
+                normalize_ts(raw["recorded_at"])
+                if raw.get("recorded_at") is not None
+                else batch_rec_ts
+            )
+            item_val_ts = (
+                normalize_ts(raw["valid_from"])
+                if raw.get("valid_from") is not None
+                else item_rec_ts
+            )
+            item_tool = str(raw.get("tool") or tool).strip() or "agent"
+            item_source = str(raw.get("source") or source).strip() or "session"
+            item_kind = str(raw.get("kind") or kind).strip() or "tool_call"
+            item_session = str(raw.get("session") or session).strip() or "default"
+            item_entity_kind = str(raw.get("entity_kind") or "component").strip() or "component"
+            raw_ep_id = raw.get("episode_id")
+            explicit_ep_id = (
+                str(raw_ep_id).strip() if raw_ep_id is not None and str(raw_ep_id).strip() else None
+            )
+            ep_text = raw.get("episode_text")
+            ep_body = (
+                str(ep_text)
+                if ep_text is not None
+                else f"[{item_tool}] {item_source}: {fact_text}"
+            )
+
+            normalized_facts.append(
+                {
+                    "entity_name": entity_name,
+                    "entity_key": entity_name.lower(),
+                    "entity_kind": item_entity_kind,
+                    "slot": slot_key,
+                    "text": fact_text,
+                    "ref": item_ref,
+                    "tool": item_tool,
+                    "source": item_source,
+                    "kind": item_kind,
+                    "session": item_session,
+                    "recorded_at": item_rec_ts,
+                    "valid_from": item_val_ts,
+                    "explicit_episode_id": explicit_ep_id,
+                    "episode_text": ep_body,
+                }
+            )
+
+        normalized_decisions: list[dict[str, Any]] = []
+        for idx, raw in enumerate(decision_items):
+            if not isinstance(raw, dict):
+                raise ValueError(f"decisions[{idx}] must be an object")
+            summary = str(raw.get("summary", "")).strip()
+            if not summary:
+                raise ValueError(f"decisions[{idx}].summary must be non-empty")
+            dec_at = normalize_ts(raw["at"]) if raw.get("at") is not None else batch_rec_ts
+
+            raw_fact_ids = raw.get("fact_ids") or []
+            raw_fact_refs = raw.get("fact_refs") or []
+            raw_fact_slots = raw.get("fact_slots") or []
+            if not isinstance(raw_fact_ids, list):
+                raise ValueError(f"decisions[{idx}].fact_ids must be a list")
+            if not isinstance(raw_fact_refs, list):
+                raise ValueError(f"decisions[{idx}].fact_refs must be a list")
+            if not isinstance(raw_fact_slots, list):
+                raise ValueError(f"decisions[{idx}].fact_slots must be a list")
+
+            normalized_decisions.append(
+                {
+                    "summary": summary,
+                    "at": dec_at,
+                    "fact_ids": [str(f).strip() for f in raw_fact_ids if f and str(f).strip()],
+                    "fact_refs": [str(r).strip() for r in raw_fact_refs if r and str(r).strip()],
+                    "fact_slots": [
+                        str(s).strip().lower() for s in raw_fact_slots if s and str(s).strip()
+                    ],
+                }
+            )
+
+        def _op(conn: Any) -> dict[str, Any]:
+            episode_cache: dict[tuple[str, str, str, str, str], str] = {}
+            created_episodes: set[str] = set()
+            ref_to_fact_id: dict[str, str] = {}
+            slot_to_latest_fact_id: dict[str, str] = {}
+            fact_results: list[dict[str, Any]] = []
+            superseded_count = 0
+
+            for item in normalized_facts:
+                fact_id = f"fact_{uuid.uuid4().hex[:8]}"
+
+                conn.execute(
+                    "MERGE (ent:Entity {key: $entity_key}) "
+                    "ON CREATE SET ent.name = $entity_name, ent.kind = $entity_kind",
+                    {
+                        "entity_key": item["entity_key"],
+                        "entity_name": item["entity_name"],
+                        "entity_kind": item["entity_kind"],
+                    },
+                )
+
+                explicit_ep = item["explicit_episode_id"]
+                if explicit_ep is not None:
+                    ep_id = explicit_ep
+                    existing_ep = (
+                        True
+                        if ep_id in created_episodes
+                        else bool(
+                            _rows(
+                                conn,
+                                "MATCH (ep:Episode {id: $ep_id}) RETURN ep.id AS id",
+                                {"ep_id": ep_id},
+                            )
+                        )
+                    )
+                    if existing_ep:
+                        conn.execute(
+                            "MATCH (ep:Episode {id: $ep_id}), (ent:Entity {key: $entity_key}) "
+                            "MERGE (ep)-[:MENTIONS]->(ent)",
+                            {"ep_id": ep_id, "entity_key": item["entity_key"]},
+                        )
+                    else:
+                        conn.execute(
+                            "MATCH (ent:Entity {key: $entity_key}) "
+                            "CREATE (ep:Episode {"
+                            "  id: $ep_id, session: $session, kind: $kind, "
+                            "  tool: $tool, source: $source, at: datetime($recorded_at), text: $ep_text"
+                            "})-[:MENTIONS]->(ent)",
+                            {
+                                "entity_key": item["entity_key"],
+                                "ep_id": ep_id,
+                                "session": item["session"],
+                                "kind": item["kind"],
+                                "tool": item["tool"],
+                                "source": item["source"],
+                                "recorded_at": item["recorded_at"],
+                                "ep_text": item["episode_text"],
+                            },
+                        )
+                        created_episodes.add(ep_id)
+                else:
+                    ep_key = (
+                        item["session"],
+                        item["tool"],
+                        item["source"],
+                        item["kind"],
+                        item["recorded_at"],
+                    )
+                    cached_ep = episode_cache.get(ep_key)
+                    if cached_ep is not None:
+                        ep_id = cached_ep
+                        conn.execute(
+                            "MATCH (ep:Episode {id: $ep_id}), (ent:Entity {key: $entity_key}) "
+                            "MERGE (ep)-[:MENTIONS]->(ent)",
+                            {"ep_id": ep_id, "entity_key": item["entity_key"]},
+                        )
+                    else:
+                        ep_id = f"ep_{uuid.uuid4().hex[:8]}"
+                        conn.execute(
+                            "MATCH (ent:Entity {key: $entity_key}) "
+                            "CREATE (ep:Episode {"
+                            "  id: $ep_id, session: $session, kind: $kind, "
+                            "  tool: $tool, source: $source, at: datetime($recorded_at), text: $ep_text"
+                            "})-[:MENTIONS]->(ent)",
+                            {
+                                "entity_key": item["entity_key"],
+                                "ep_id": ep_id,
+                                "session": item["session"],
+                                "kind": item["kind"],
+                                "tool": item["tool"],
+                                "source": item["source"],
+                                "recorded_at": item["recorded_at"],
+                                "ep_text": item["episode_text"],
+                            },
+                        )
+                        episode_cache[ep_key] = ep_id
+                        created_episodes.add(ep_id)
+
+                conn.execute(
+                    "MATCH (ep:Episode {id: $ep_id}), (ent:Entity {key: $entity_key}) "
+                    "CREATE (new:Fact {"
+                    "  id: $fact_id, slot: $slot, text: $text, "
+                    "  validFrom: datetime($valid_from), validTo: null, "
+                    "  recordedAt: datetime($recorded_at), closedAt: null, "
+                    "  status: 'active'"
+                    "}) "
+                    "CREATE (new)-[:FROM]->(ep) "
+                    "CREATE (new)-[:ABOUT]->(ent)",
+                    {
+                        "ep_id": ep_id,
+                        "entity_key": item["entity_key"],
+                        "fact_id": fact_id,
+                        "slot": item["slot"],
+                        "text": item["text"],
+                        "valid_from": item["valid_from"],
+                        "recorded_at": item["recorded_at"],
+                    },
+                )
+
+                superseded_rows = _rows(
+                    conn,
+                    "MATCH (old:Fact {slot: $slot}), (new:Fact {id: $fact_id}) "
+                    "WHERE old.id <> $fact_id AND old.closedAt IS NULL AND old.status = 'active' "
+                    "SET old.validTo = datetime($valid_from), "
+                    "    old.closedAt = datetime($recorded_at), "
+                    "    old.status = 'superseded' "
+                    "CREATE (new)-[:SUPERSEDES]->(old) "
+                    "RETURN old.id AS superseded_id",
+                    {
+                        "slot": item["slot"],
+                        "fact_id": fact_id,
+                        "valid_from": item["valid_from"],
+                        "recorded_at": item["recorded_at"],
+                    },
+                )
+                superseded_id = superseded_rows[0]["superseded_id"] if superseded_rows else None
+                if superseded_id is not None:
+                    superseded_count += 1
+
+                slot_to_latest_fact_id[item["slot"]] = fact_id
+                if item["ref"] is not None:
+                    ref_to_fact_id[item["ref"]] = fact_id
+
+                fact_results.append(
+                    {
+                        "fact_id": fact_id,
+                        "episode_id": ep_id,
+                        "entity_key": item["entity_key"],
+                        "slot": item["slot"],
+                        "ref": item["ref"],
+                        "superseded_fact_id": superseded_id,
+                    }
+                )
+
+            decision_results: list[dict[str, Any]] = []
+            for dec in normalized_decisions:
+                resolved_ids: list[str] = list(dec["fact_ids"])
+                for ref in dec["fact_refs"]:
+                    if ref not in ref_to_fact_id:
+                        raise LookupError(f"Unknown batch fact_ref: {ref!r}")
+                    resolved_ids.append(ref_to_fact_id[ref])
+                for slot in dec["fact_slots"]:
+                    if slot in slot_to_latest_fact_id:
+                        resolved_ids.append(slot_to_latest_fact_id[slot])
+                    else:
+                        active_slot = _rows(
+                            conn,
+                            "MATCH (f:Fact {slot: $slot}) "
+                            "WHERE f.closedAt IS NULL AND f.status = 'active' "
+                            "RETURN f.id AS id ORDER BY f.recordedAt DESC LIMIT 1",
+                            {"slot": slot},
+                        )
+                        if not active_slot:
+                            raise LookupError(f"Unknown fact_slot: {slot!r}")
+                        resolved_ids.append(active_slot[0]["id"])
+
+                unique_fact_ids = list(dict.fromkeys(resolved_ids))
+                matched_facts: list[dict[str, Any]] = []
+                if unique_fact_ids:
+                    matched_facts = _rows(
+                        conn,
+                        "MATCH (f:Fact) WHERE f.id IN $fact_ids RETURN f.id AS id, f.status AS status",
+                        {"fact_ids": unique_fact_ids},
+                    )
+                    found_ids = {row["id"] for row in matched_facts}
+                    missing = [fid for fid in unique_fact_ids if fid not in found_ids]
+                    if missing:
+                        raise LookupError(f"Fact(s) not found: {', '.join(missing)}")
+
+                status = (
+                    "poisoned"
+                    if any(row["status"] == "quarantined" for row in matched_facts)
+                    else "ok"
+                )
+                dec_id = f"dec_{uuid.uuid4().hex[:8]}"
+                conn.execute(
+                    "CREATE (d:Decision {id: $dec_id, summary: $summary, at: datetime($at), status: $status})",
+                    {
+                        "dec_id": dec_id,
+                        "summary": dec["summary"],
+                        "at": dec["at"],
+                        "status": status,
+                    },
+                )
+                if unique_fact_ids:
+                    conn.execute(
+                        "MATCH (d:Decision {id: $dec_id}), (f:Fact) "
+                        "WHERE f.id IN $fact_ids "
+                        "CREATE (d)-[:BASED_ON]->(f)",
+                        {"dec_id": dec_id, "fact_ids": unique_fact_ids},
+                    )
+                decision_results.append(
+                    {
+                        "decision_id": dec_id,
+                        "status": status,
+                        "fact_ids": unique_fact_ids,
+                    }
+                )
+
+            return {
+                "facts": fact_results,
+                "decisions": decision_results,
+                "counts": {
+                    "facts_created": len(fact_results),
+                    "episodes_created": len(created_episodes),
+                    "decisions_created": len(decision_results),
+                    "superseded": superseded_count,
+                },
+            }
+
+        payload = self._worker.tx(_op)
+        payload["elapsed_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+        return payload
 
     def record_decision(
         self,

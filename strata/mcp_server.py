@@ -16,6 +16,7 @@ except ImportError:
     # mcp 1.x
     from mcp.server.fastmcp import FastMCP
 
+from strata import __version__
 from strata.store import StrataStore
 
 DEFAULT_SERVER_URL = "http://127.0.0.1:8765"
@@ -124,6 +125,44 @@ class StrataProxyClient:
                 entity_kind=entity_kind,
             )
 
+    def remember_batch(
+        self,
+        facts: list[dict[str, Any]],
+        decisions: list[dict[str, Any]] | None = None,
+        *,
+        session: str = "default",
+        tool: str = "agent",
+        source: str = "session",
+        kind: str = "tool_call",
+        recorded_at: str | None = None,
+    ) -> dict[str, Any]:
+        url = self.active_server_url()
+        if url is not None:
+            payload = {
+                "facts": facts,
+                "decisions": decisions or [],
+                "session": session,
+                "tool": tool,
+                "source": source,
+                "kind": kind,
+                "recorded_at": recorded_at,
+            }
+            with httpx.Client(timeout=self.request_timeout) as client:
+                resp = client.post(f"{url}/api/batch", json=payload)
+                self._raise_for_api_error(resp)
+                return resp.json()
+
+        with StrataStore(self.db_path) as store:
+            return store.remember_batch(
+                facts=facts,
+                decisions=decisions,
+                session=session,
+                tool=tool,
+                source=source,
+                kind=kind,
+                recorded_at=recorded_at,
+            )
+
     def recall(
         self,
         query: str = "",
@@ -202,12 +241,46 @@ class StrataProxyClient:
         with StrataStore(self.db_path) as store:
             return store.quarantine(target_id=target_id, reason=reason, by=by)
 
+    def status(self) -> dict[str, Any]:
+        url = self.active_server_url()
+        if url is not None:
+            with httpx.Client(timeout=self.request_timeout) as client:
+                health_resp = client.get(f"{url}/api/health")
+                self._raise_for_api_error(health_resp)
+                health = health_resp.json()
+                graph_resp = client.get(f"{url}/api/graph")
+                self._raise_for_api_error(graph_resp)
+                graph = graph_resp.json()
+            return {
+                "status": "ok",
+                "db_path": health["db_path"],
+                "mode": "server",
+                "server_url": url,
+                "version": health.get("version", __version__),
+                "counts": graph["counts"],
+                "last_recorded_at": graph.get("max_at"),
+                "available_stores": health.get("available_stores", []),
+            }
+
+        with StrataStore(self.db_path) as store:
+            graph = store.graph_as_of()
+        return {
+            "status": "ok",
+            "db_path": str(self.db_path),
+            "mode": "direct",
+            "server_url": None,
+            "version": __version__,
+            "counts": graph["counts"],
+            "last_recorded_at": graph.get("max_at"),
+            "available_stores": [str(self.db_path)],
+        }
+
 
 def create_mcp_server(
     db_path: str | Path | None = None,
     server_url: str | None = None,
 ) -> FastMCP:
-    """Create and configure the Strata FastMCP/MCPServer with all 5 memory tools."""
+    """Create and configure the Strata FastMCP/MCPServer with all 6 memory tools."""
     mcp_server = FastMCP("strata")
     client = StrataProxyClient(db_path=db_path, server_url=server_url)
 
@@ -228,6 +301,25 @@ def create_mcp_server(
             tool=tool,
             source=source,
             valid_from=valid_from,
+        )
+
+    @mcp_server.tool()
+    def strata_remember_batch(
+        facts: list[dict[str, Any]],
+        decisions: list[dict[str, Any]] | None = None,
+        session: str = "default",
+        tool: str = "agent",
+        source: str = "session",
+        kind: str = "tool_call",
+    ) -> dict[str, Any]:
+        """Record multiple project facts and optional linked decisions in one atomic transaction."""
+        return client.remember_batch(
+            facts=facts,
+            decisions=decisions,
+            session=session,
+            tool=tool,
+            source=source,
+            kind=kind,
         )
 
     @mcp_server.tool()
