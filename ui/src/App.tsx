@@ -3,10 +3,12 @@ import {
   fetchGraph,
   fetchHealth,
   fetchTrace,
+  formatStoreLabel,
   postQuarantine,
   type GraphMode,
   type GraphResponse,
   type HealthResponse,
+  type OpenStoreResponse,
   type QuarantineResponse,
   type TraceResponse,
 } from '@/api';
@@ -14,8 +16,9 @@ import { AgentModal } from '@/components/AgentModal';
 import { GraphView } from '@/components/GraphView';
 import { Inspector } from '@/components/Inspector';
 import { Overview } from '@/components/Overview';
+import { StoreSwitcherDialog } from '@/components/StoreSwitcherDialog';
 import { TimeSlider } from '@/components/TimeSlider';
-import { Icon, Moon, Pause, Play, Renew, Sun, Terminal } from '@/components/sodium/icon';
+import { DataBase, Icon, Moon, Pause, Play, Renew, Sun, Terminal } from '@/components/sodium/icon';
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/sodium/ui/alert';
 import { Button } from '@/components/sodium/ui/button';
 import { SegmentedControl, SegmentedControlItem } from '@/components/sodium/ui/segmented-control';
@@ -59,6 +62,7 @@ export default function App() {
   const [quarantineResult, setQuarantineResult] = useState<QuarantineResponse | null>(null);
 
   const [agentModalOpen, setAgentModalOpen] = useState(false);
+  const [storeSwitcherOpen, setStoreSwitcherOpen] = useState(false);
   const [autoPoll, setAutoPoll] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
 
@@ -173,9 +177,26 @@ export default function App() {
     }
   }, []);
 
+  const handleStoreSwitched = useCallback((result: OpenStoreResponse) => {
+    setHealth((prev) => ({
+      status: result.status,
+      db_path: result.db_path,
+      version: prev?.version ?? '0.1.0',
+      available_stores: result.available_stores,
+    }));
+    setAt(null);
+    setSelectedNodeId(null);
+    setTrace(null);
+    setQuarantineResult(null);
+    setQuarantineError(null);
+    setError(null);
+    setRefreshTick((t) => t + 1);
+  }, []);
+
   const counts = graph?.counts ?? EMPTY_COUNTS;
   const activeCypher = trace?.cypher_used || graph?.cypher_used || '';
   const cypherSource: 'graph' | 'trace' = trace?.cypher_used ? 'trace' : 'graph';
+  const storeChipLabel = formatStoreLabel(health?.db_path);
 
   const selectFirstByFilter = (predicate: (n: GraphResponse['nodes'][number]) => boolean) => {
     const match = graph?.nodes.find(predicate);
@@ -193,7 +214,7 @@ export default function App() {
             <div className="flex flex-col gap-0.5">
               <h1 className="type-title text-text-1">Strata</h1>
               <p className="type-body-sm text-text-2">
-                Bitemporal memory and provenance debugger for coding agents.
+                Local memory and provenance debugger for coding agents.
               </p>
             </div>
 
@@ -213,6 +234,24 @@ export default function App() {
               </SegmentedControl>
 
               <TooltipProvider>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setStoreSwitcherOpen(true)}
+                      />
+                    }
+                  >
+                    <Icon icon={DataBase} size={14} />
+                    <span className="max-w-36 truncate">{storeChipLabel}</span>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {health?.db_path ? `Switch store: ${health.db_path}` : 'Switch .rl store'}
+                  </TooltipContent>
+                </Tooltip>
+
                 {activeView === 'debugger' ? (
                   <>
                     <Button
@@ -267,7 +306,15 @@ export default function App() {
           </header>
 
           {activeView === 'overview' ? (
-            <Overview theme={theme} onOpenDebugger={() => handleViewChange('debugger')} />
+            <Overview
+              theme={theme}
+              health={health}
+              graph={graph}
+              loading={loading}
+              error={error}
+              onOpenDebugger={() => handleViewChange('debugger')}
+              onOpenSwitcher={() => setStoreSwitcherOpen(true)}
+            />
           ) : (
             <>
               {/* Connection error banner */}
@@ -417,6 +464,14 @@ export default function App() {
           cypherUsed={activeCypher}
           cypherSource={cypherSource}
           dbPath={health?.db_path ?? null}
+        />
+
+        <StoreSwitcherDialog
+          open={storeSwitcherOpen}
+          onOpenChange={setStoreSwitcherOpen}
+          currentDbPath={health?.db_path ?? null}
+          availableStores={health?.available_stores ?? []}
+          onSwitched={handleStoreSwitched}
         />
       </SodiumPortalProvider>
     </div>

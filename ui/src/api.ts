@@ -123,6 +123,15 @@ export interface HealthResponse {
   status: string;
   db_path: string;
   version: string;
+  available_stores?: string[];
+}
+
+export interface OpenStoreResponse {
+  status: string;
+  db_path: string;
+  previous_db_path: string;
+  switched: boolean;
+  available_stores: string[];
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -144,6 +153,14 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export function fetchHealth(signal?: AbortSignal): Promise<HealthResponse> {
   return requestJson<HealthResponse>('/api/health', { signal });
+}
+
+export function openStore(dbPath: string): Promise<OpenStoreResponse> {
+  return requestJson<OpenStoreResponse>('/api/open', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ db_path: dbPath }),
+  });
 }
 
 export function fetchGraph(
@@ -185,6 +202,21 @@ export function postQuarantine(payload: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ by: 'human', ...payload }),
   });
+}
+
+export function formatStoreLabel(dbPath: string | null | undefined): string {
+  if (!dbPath) return 'No .rl store';
+  const normalized = dbPath.replace(/\\/g, '/');
+  const parts = normalized.split('/').filter(Boolean);
+  if (parts.length >= 2) {
+    const parent = parts[parts.length - 2];
+    const file = parts[parts.length - 1];
+    if (parent === 'demo') {
+      return `${parent}/${file}`;
+    }
+    return file;
+  }
+  return parts[0] ?? dbPath;
 }
 
 export function formatUtcTimestamp(iso: string | null | undefined): string {
