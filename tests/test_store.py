@@ -358,3 +358,158 @@ def test_invalid_timestamps_and_mode(tmp_path: Path) -> None:
             store.graph_as_of(at="2026-12-01T00:00:00Z", mode="invalid")
         with pytest.raises(ValueError):
             store.recall(as_of="bad-date")
+
+def test_remember_batch_25_facts_episode_dedup_same_batch_supersedes_and_decision_links(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "batch.rl"
+    with StrataStore(db) as store:
+        prior = store.remember(
+            entity="Gateway",
+            slot="gateway/tls",
+            text="TLS 1.3 required",
+            tool="Read",
+            source="docs/tls.md",
+            recorded_at="2026-12-01T08:00:00Z",
+        )
+
+        # Build 25 facts:
+        # - 10 facts share source docs/arch.md (deduped to 1 Episode)
+        # - 13 facts share source docs/api.md (deduped to 1 Episode)
+        # - 2 facts update the same slot `auth/mode` in order (second supersedes first!)
+        facts: list[dict[str, object]] = []
+        for idx in range(10):
+            facts.append(
+                {
+                    "entity": f"Service{idx % 3}",
+                    "slot": f"service{idx % 3}/rule_{idx}",
+                    "text": f"Arch rule {idx}",
+                    "source": "docs/arch.md",
+                    "tool": "Read",
+                    "kind": "file_read",
+                    "ref": f"arch_{idx}",
+                }
+            )
+        for idx in range(13):
+            facts.append(
+                {
+                    "entity": f"API{idx % 4}",
+                    "slot": f"api{idx % 4}/endpoint_{idx}",
+                    "text": f"Endpoint spec {idx}",
+                    "source": "docs/api.md",
+                    "tool": "Read",
+                    "kind": "file_read",
+                }
+            )
+        facts.append(
+            {
+                "entity": "AuthService",
+                "slot": "auth/mode",
+                "text": "Initial token mode",
+                "source": "docs/auth-v1.md",
+                "tool": "Read",
+                "kind": "file_read",
+                "ref": "auth_v1",
+            }
+        )
+        facts.append(
+            {
+                "entity": "AuthService",
+                "slot": "auth/mode",
+                "text": "Updated OAuth2 PKCE mode",
+                "source": "docs/auth-v2.md",
+                "tool": "Read",
+                "kind": "file_read",
+                "ref": "auth_v2",
+            }
+        )
+
+        decisions = [
+            {
+                "summary": "Adopt Arch rule 0 and TLS 1.3",
+                "fact_ids": [prior["fact_id"]],
+                "fact_refs": ["arch_0"],
+            },
+            {
+                "summary": "Implement AuthService using latest auth/mode slot",
+                "fact_slots": ["auth/mode"],
+            },
+            {
+                "summary": "Verify auth_v2 migration",
+                "fact_refs": ["auth_v2"],
+                "fact_slots": ["gateway/tls"],
+            },
+        ]
+
+        res = store.remember_batch(
+            facts=facts,
+            decisions=decisions,
+            session="batch-test",
+            recorded_at="2026-12-02T10:00:00Z",
+        )
+
+        assert res["counts"]["facts_created"] == 25
+        # 4 distinct sources at same timestamp -> 4 deduplicated Episodes.
+        assert res["counts"]["episodes_created"] == 4
+        assert res["counts"]["decisions_created"] == 3
+        assert res["counts"]["superseded"] == 1
+        assert res["elapsed_ms"] >= 0
+
+        # Same-batch superseding: only auth_v2 is active in `auth/mode`.
+        auth_facts = store.recall(entity="AuthService")
+        assert len(auth_facts) == 1
+        assert auth_facts[0]["text"] == "Updated OAuth2 PKCE mode"
+        assert auth_facts[0]["supersedes"]["text"] == "Initial token mode"
+
+        # Decision linked via fact_slots points to auth_v2 (the latest fact in `auth/mode`).
+        auth_v2_id = next(f["fact_id"] for f in res["facts"] if f["ref"] == "auth_v2")
+        assert res["decisions"][1]["fact_ids"] == [auth_v2_id]
+        assert set(res["decisions"][2]["fact_ids"]) == {auth_v2_id, prior["fact_id"]}
+
+        # Trace from decision 1 reaches docs/auth-v2.md and shows supersedes chain.
+        traced = store.trace(res["decisions"][1]["decision_id"])
+        assert traced["root_episode"]["source"] == "docs/auth-v2.md"
+        assert len(traced["supersedes_chain"]) == 2
+
+
+def test_remember_batch_atomic_rollback_on_error(tmp_path: Path) -> None:
+    db = tmp_path / "rollback.rl"
+    with StrataStore(db) as store:
+        # Unknown fact_ref in decision must roll back ALL facts in the batch.
+        with pytest.raises(LookupError, match="Unknown batch fact_ref"):
+            store.remember_batch(
+                facts=[
+                    {
+                        "entity": "Billing",
+                        "slot": "billing/currency",
+                        "text": "USD only",
+                        "ref": "bill_1",
+                    },
+                ],
+                decisions=[
+                    {
+                        "summary": "Broken reference",
+                        "fact_refs": ["nonexistent_ref"],
+                    }
+                ],
+            )
+        assert store.graph_as_of()["nodes"] == []
+
+        # Duplicate ref fails cleanly without partial writes.
+        with pytest.raises(ValueError, match="Duplicate fact ref"):
+            store.remember_batch(
+                facts=[
+                    {"entity": "A", "slot": "a/1", "text": "one", "ref": "dup"},
+                    {"entity": "B", "slot": "b/1", "text": "two", "ref": "dup"},
+                ]
+            )
+        assert store.graph_as_of()["nodes"] == []
+
+        # Invalid timestamp fails cleanly without partial writes.
+        with pytest.raises(ValueError, match="Invalid ISO-8601"):
+            store.remember_batch(
+                facts=[
+                    {"entity": "A", "slot": "a/1", "text": "one", "recorded_at": "bad-ts"},
+                ]
+            )
+        assert store.graph_as_of()["nodes"] == []
