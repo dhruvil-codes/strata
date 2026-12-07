@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import { formatStoreLabel, type GraphResponse, type HealthResponse } from '@/api';
 import {
   ArrowRight,
   Branch,
   Checkmark,
   Code,
   Copy,
+  DataBase,
   Flow,
   Icon,
   Lightning,
@@ -19,7 +21,12 @@ import { cn } from '@/lib/sodium/utils';
 
 interface OverviewProps {
   theme: 'dark' | 'light';
+  health: HealthResponse | null;
+  graph: GraphResponse | null;
+  loading: boolean;
+  error: string | null;
   onOpenDebugger: () => void;
+  onOpenSwitcher: () => void;
 }
 
 interface IntegrationTarget {
@@ -51,12 +58,12 @@ const COMPARISON_ROWS: ComparisonRow[] = [
     tag: 'Embedded',
     storage: 'Single local .rl file (Relate)',
     extraction: 'Zero extra LLM cost',
-    temporal: 'Belief vs Truth + 1-click quarantine',
+    temporal: 'Rewind Belief vs Truth + 1-click undo',
   },
   {
     system: 'Mem0 OSS',
     storage: 'Vector DB + optional graph DB',
-    extraction: 'LLM extract per turn',
+    extraction: 'Extra LLM extraction per turn',
     temporal: 'No bitemporal quarantine',
   },
   {
@@ -68,12 +75,10 @@ const COMPARISON_ROWS: ComparisonRow[] = [
   {
     system: 'Graphiti',
     storage: 'External Neo4j or FalkorDB server',
-    extraction: 'LLM entity extraction',
+    extraction: 'Extra LLM entity extraction',
     temporal: 'Temporal edges, no 1-click rollback',
   },
 ];
-
-const RULER_CELLS = Array.from({ length: 12 }, (_, index) => index);
 
 function HeroStrataBackdrop({ theme }: { theme: 'dark' | 'light' }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -105,19 +110,16 @@ function HeroStrataBackdrop({ theme }: { theme: 'dark' | 'light' }) {
       const h = rect.height;
       const spacing = 7;
 
-      // Subtle fluted vertical scanlines rising gently from left-center to the right edge
       for (let x = 0; x < w; x += spacing) {
         const nx = x / w;
         const fade = Math.max(0, Math.min(1, (nx - 0.24) / 0.65));
         if (fade <= 0.02) continue;
 
-        // Base full-height hairline groove
         ctx.save();
         ctx.globalAlpha = fade * (theme === 'dark' ? 0.55 : 0.45);
         ctx.fillStyle = lineFaint;
         ctx.fillRect(x, 0, 1, h);
 
-        // Stratified stepped wave silhouette (two geological strata contours)
         const waveA =
           Math.sin(nx * 7.4 + 0.6) * 0.14 +
           Math.cos(nx * 16.2 - 0.9) * 0.07 +
@@ -132,7 +134,6 @@ function HeroStrataBackdrop({ theme }: { theme: 'dark' | 'light' }) {
         ctx.fillStyle = line;
         ctx.fillRect(x, band1Top, 1, band1Height);
 
-        // Upper ridge highlight on select strata columns
         const ridgeTop = Math.round((0.36 + waveB) * h);
         const ridgeHeight = Math.max(10, Math.round((0.16 + Math.abs(waveA) * 0.5) * h));
         ctx.globalAlpha = fade * (theme === 'dark' ? 0.32 : 0.22);
@@ -142,7 +143,6 @@ function HeroStrataBackdrop({ theme }: { theme: 'dark' | 'light' }) {
         ctx.restore();
       }
 
-      // Sparse pinpoint strata tick marks near the right edge
       const accentColumns = [0.64, 0.78, 0.91];
       accentColumns.forEach((pos, idx) => {
         const cx = Math.floor((pos * w) / spacing) * spacing;
@@ -173,7 +173,15 @@ function HeroStrataBackdrop({ theme }: { theme: 'dark' | 'light' }) {
   );
 }
 
-export function Overview({ theme, onOpenDebugger }: OverviewProps) {
+export function Overview({
+  theme,
+  health,
+  graph,
+  loading,
+  error,
+  onOpenDebugger,
+  onOpenSwitcher,
+}: OverviewProps) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
 
@@ -201,23 +209,29 @@ export function Overview({ theme, onOpenDebugger }: OverviewProps) {
     }, 1600);
   };
 
+  const counts = graph?.counts;
+  const totalDecisions = counts ? counts.decisions_ok + counts.decisions_poisoned : 0;
+  const isConnected = Boolean(health?.db_path && !error);
+  const isEmptyStore = Boolean(isConnected && graph && graph.nodes.length === 0);
+
   return (
     <main className="border border-line bg-page">
-      {/* Band 1: Hero */}
-      <section className="relative overflow-hidden border-b border-line px-6 py-12 sm:px-10 sm:py-16">
-        <HeroStrataBackdrop theme={theme} />
+      {/* Band 1: Hero + Live Store Strip */}
+      <section aria-label="Strata overview">
+        <div className="relative overflow-hidden border-b border-line px-6 py-10 sm:px-10 sm:py-14">
+          <HeroStrataBackdrop theme={theme} />
 
-        <div className="relative z-10 flex max-w-2xl flex-col items-start gap-6">
-          <h2 className="type-title text-text-1 md:type-display">
-            Local, time-traveling memory
-            <br />
-            built for coding agents.
-          </h2>
+          <div className="relative z-10 flex max-w-2xl flex-col items-start gap-5">
+            <h2 className="type-title text-text-1 md:type-display">
+              Local memory for coding agents.
+              <br />
+              See, rewind, and undo mistakes.
+            </h2>
 
-          <div className="flex flex-col items-start gap-3">
-            <Tag variant="neutral" size="default">
-              Relate single-file graph
-            </Tag>
+            <p className="max-w-xl type-body text-text-2">
+              One local memory file for your AI coding agents: see what they learned, when they
+              learned it, and undo bad memories in one click.
+            </p>
 
             <div className="flex flex-wrap items-center gap-3">
               <Button size="lg" onClick={onOpenDebugger}>
@@ -234,15 +248,129 @@ export function Overview({ theme, onOpenDebugger }: OverviewProps) {
               {copied ? 'Copied strata install to clipboard' : ''}
             </span>
           </div>
+        </div>
 
-          <p className="max-w-xl type-body text-text-2">
-            One local <code>./strata.rl</code> file tracks tool provenance, Belief vs Truth
-            time-travel, and one-click quarantine rollback with zero external servers.
+        {/* Live store telemetry strip */}
+        <div className="flex flex-col gap-3 border-b border-line bg-panel px-6 py-4 sm:px-10">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-3">
+              <Status size="sm" status={error ? 'fail' : isConnected ? 'ok' : loading ? 'running' : 'idle'}>
+                {error ? 'Offline' : isConnected ? 'Live store' : loading ? 'Connecting' : 'Idle'}
+              </Status>
+              <span
+                className="truncate type-code-sm text-text-1"
+                title={health?.db_path ?? undefined}
+              >
+                {health?.db_path ?? 'No local .rl store connected'}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4">
+              <div className="flex flex-wrap items-center gap-4">
+                <div className="flex items-baseline gap-1.5">
+                  <span className="type-micro text-text-3">Active facts</span>
+                  <span className="type-code-sm text-ok-text">
+                    {counts ? counts.facts_active : 0}
+                  </span>
+                </div>
+                <div className="flex items-baseline gap-1.5">
+                  <span className="type-micro text-text-3">Episodes</span>
+                  <span className="type-code-sm text-text-1">{counts ? counts.episodes : 0}</span>
+                </div>
+                <div className="flex items-baseline gap-1.5">
+                  <span className="type-micro text-text-3">Decisions</span>
+                  <span className="type-code-sm text-text-1">{totalDecisions}</span>
+                </div>
+                <div className="flex items-baseline gap-1.5">
+                  <span className="type-micro text-text-3">Quarantined</span>
+                  <span
+                    className={
+                      counts && counts.facts_quarantined > 0
+                        ? 'type-code-sm text-fail-text'
+                        : 'type-code-sm text-text-2'
+                    }
+                  >
+                    {counts ? counts.facts_quarantined : 0}
+                  </span>
+                </div>
+              </div>
+
+              <Button variant="secondary" size="sm" onClick={onOpenSwitcher}>
+                <Icon icon={DataBase} size={14} />
+                Switch .rl
+              </Button>
+            </div>
+          </div>
+
+          {isEmptyStore ? (
+            <p className="type-caption text-text-2">
+              {formatStoreLabel(health?.db_path)} has no recorded memories yet. Run{' '}
+              <code>strata install</code> in a project and work with your coding agent, or switch
+              to another <code>.rl</code> file.
+            </p>
+          ) : error && !graph ? (
+            <p className="type-caption text-text-2">
+              Start the local server with <code>strata</code> to view live stats from your{' '}
+              <code>.rl</code> store.
+            </p>
+          ) : null}
+        </div>
+      </section>
+
+      {/* Band 2: How to use it in 3 steps + Best way to use it */}
+      <section aria-label="How to use Strata">
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-6 py-5 sm:px-10">
+          <div className="flex flex-col gap-1">
+            <span className="type-micro text-text-3">How to use it</span>
+            <h3 className="type-heading text-text-1">Up and running in 3 steps.</h3>
+          </div>
+          <span className="type-micro text-text-3">100% local in ./strata.rl</span>
+        </div>
+
+        <ol className="grid grid-cols-1 border-b border-line lg:grid-cols-3">
+          <li className="flex flex-col gap-2 border-b border-line p-6 sm:p-8 lg:border-r lg:border-b-0">
+            <span className="type-micro text-text-3">Step 1</span>
+            <h4 className="type-heading-sm text-text-1">Install in your project folder</h4>
+            <p className="type-body-sm text-text-2">
+              Run <code>pip install strata-db &amp;&amp; strata install</code> in your repo. Strata
+              creates <code>./strata.rl</code> and wires Claude Code, Cursor, Windsurf, Gemini CLI,
+              Codex, and Antigravity automatically.
+            </p>
+          </li>
+
+          <li className="flex flex-col gap-2 border-b border-line p-6 sm:p-8 lg:border-r lg:border-b-0">
+            <span className="type-micro text-text-3">Step 2</span>
+            <h4 className="type-heading-sm text-text-1">Work normally with your coding agent</h4>
+            <p className="type-body-sm text-text-2">
+              Every real fact, source file or URL, and code decision your agent makes is saved into{' '}
+              <code>./strata.rl</code> with full version history instead of overwriting old context.
+            </p>
+          </li>
+
+          <li className="flex flex-col gap-2 p-6 sm:p-8">
+            <span className="type-micro text-text-3">Step 3</span>
+            <h4 className="type-heading-sm text-text-1">Inspect, rewind, and undo mistakes</h4>
+            <p className="type-body-sm text-text-2">
+              Run <code>strata</code> to open this web app on your <code>./strata.rl</code>, or
+              switch to any <code>.rl</code> file in the header to scrub through time and quarantine
+              wrong memories in one click.
+            </p>
+          </li>
+        </ol>
+
+        <div className="flex flex-wrap items-center gap-3 border-b border-line bg-panel px-6 py-3.5 sm:px-10">
+          <Tag variant="neutral" size="sm">
+            Best way to use it
+          </Tag>
+          <p className="type-body-sm text-text-2">
+            Run <code>strata install</code> once per repository so each project keeps its own local{' '}
+            <code>./strata.rl</code> memory file, and open <code>strata</code> whenever you want to
+            audit what your agent learned or undo a bad assumption.
           </p>
         </div>
       </section>
 
-      {/* Band 2: Integrates With 3x2 hairline grid */}
+      {/* Band 3: Integrations 3x2 hairline grid */}
       <section aria-label="Agent integrations">
         <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-6 py-5 sm:px-10">
           <div className="flex flex-col gap-1">
@@ -260,7 +388,7 @@ export function Overview({ theme, onOpenDebugger }: OverviewProps) {
             <li
               key={item.name}
               className={cn(
-                'flex flex-col items-center justify-center gap-2 border-line px-6 py-8 text-center',
+                'flex flex-col items-center justify-center gap-2 border-line px-6 py-7 text-center',
                 idx < 4 ? 'border-b' : 'border-b-0',
                 idx < 3 ? 'sm:border-b' : 'sm:border-b-0',
                 idx % 2 === 0 ? 'border-r' : 'border-r-0',
@@ -275,171 +403,46 @@ export function Overview({ theme, onOpenDebugger }: OverviewProps) {
         </ul>
       </section>
 
-      {/* Band 3: Bitemporal timeline ruler strip */}
-      <div
-        aria-hidden="true"
-        className="grid h-8 grid-cols-12 border-b border-line bg-panel"
-      >
-        {RULER_CELLS.map((cell) => (
-          <div
-            key={cell}
-            className="relative flex items-center justify-center border-r border-line-faint last:border-r-0"
-          >
-            {cell === 2 ? <span className="absolute top-0 h-3 w-0.5 bg-ok" /> : null}
-            {cell === 6 ? <span className="absolute bottom-0 size-1.5 bg-fail" /> : null}
-            {cell === 10 ? <span className="absolute top-0 h-3 w-0.5 bg-accent-fill" /> : null}
-          </div>
-        ))}
-      </div>
-
-      {/* Band 4: Architecture & Why Strata 2-row bento */}
-      <section aria-label="Architecture and comparison">
-        {/* Row 1: 3 hairline cells */}
-        <div className="grid grid-cols-1 border-b border-line lg:grid-cols-3">
-          {/* Cell A: How it works */}
-          <div className="flex flex-col gap-3 border-b border-line p-6 sm:p-8 lg:border-r lg:border-b-0">
-            <span className="type-micro text-text-3">How it works</span>
-            <h3 className="type-heading text-text-1">
-              Built for provenance from the ground up.
-            </h3>
-            <p className="type-body-sm text-text-2">
-              Every agent memory writes non-destructive <code>SUPERSEDES</code> chains and{' '}
-              <code>FROM Episode</code> links inside <code>./strata.rl</code>.
-            </p>
-          </div>
-
-          {/* Cell B: 1. strata install */}
-          <div className="flex flex-col justify-between gap-4 border-b border-line p-6 sm:p-8 lg:border-r lg:border-b-0">
-            <div className="flex flex-col gap-2">
-              <h4 className="type-heading-sm text-text-1">1. Zero-flag install</h4>
-              <p className="type-body-sm text-text-2">
-                Initializes the local store and wires MCP plus agent instructions in one command.
-              </p>
-            </div>
-
-            <div className="border border-line bg-well">
-              <div className="flex items-center justify-between gap-2 border-b border-line-faint px-3 py-2">
-                <Status status="ok" size="sm">
-                  strata.rl ready
-                </Status>
-                <span className="type-code-sm text-ok-text">200 OK</span>
-              </div>
-              <div className="flex flex-col gap-1 px-3 py-2.5 type-code-sm">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-text-3">store</span>
-                  <span className="text-text-1">./strata.rl</span>
-                </div>
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-text-3">mcp</span>
-                  <span className="text-text-1">.mcp.json</span>
-                </div>
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-text-3">skill</span>
-                  <span className="text-text-1">SKILL.md</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Cell C: 2. Facts and provenance */}
-          <div className="flex flex-col justify-between gap-4 p-6 sm:p-8">
-            <div className="flex flex-col gap-2">
-              <h4 className="type-heading-sm text-text-1">2. Facts and provenance</h4>
-              <p className="type-body-sm text-text-2">
-                Separates what the agent believed at the time from what was actually valid.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 border border-line bg-well">
-              <div className="flex flex-col gap-1 border-r border-line-faint p-3">
-                <span className="type-micro text-ok-text">Truth</span>
-                <span className="type-code-sm text-text-1">auth_mode</span>
-                <span className="type-code-sm text-text-2">OAuth2 bearer</span>
-              </div>
-              <div className="flex flex-col gap-1 p-3">
-                <span className="type-micro text-fail-text">Superseded</span>
-                <span className="type-code-sm text-text-1">oldblog.dev</span>
-                <span className="type-code-sm text-text-2">v1 API key</span>
-              </div>
-            </div>
-          </div>
+      {/* Band 4: Why Strata is better */}
+      <section aria-label="Why Strata is better" className="flex flex-col gap-4 p-6 sm:p-10">
+        <div className="flex flex-col gap-1">
+          <span className="type-micro text-text-3">Why Strata</span>
+          <h3 className="type-heading text-text-1">Local graph memory with zero extra servers.</h3>
+          <p className="type-body-sm text-text-2">
+            Zero cloud lock-in, zero extra LLM extraction cost, and zero Neo4j server, powered by
+            embedded Relate.
+          </p>
         </div>
 
-        {/* Row 2: 1/3 + 2/3 split */}
-        <div className="grid grid-cols-1 lg:grid-cols-12">
-          {/* Cell D: 3. Time-travel and quarantine */}
-          <div className="flex flex-col justify-between gap-4 border-b border-line p-6 sm:p-8 lg:col-span-4 lg:border-r lg:border-b-0">
-            <div className="flex flex-col gap-2">
-              <h4 className="type-heading-sm text-text-1">3. Time-travel and quarantine</h4>
-              <p className="type-body-sm text-text-2">
-                Scrub Belief vs Truth, trace any poisoned decision to its source episode, and roll
-                back in one click.
-              </p>
-            </div>
-
-            <div className="border border-line bg-well">
-              <div className="rule-row flex items-center justify-between gap-2 px-3 py-2">
-                <Status status="fail" size="sm">
-                  Quarantined
-                </Status>
-                <span className="type-code-sm text-text-2">ep_fe3f8a16</span>
-              </div>
-              <div className="rule-row flex items-center justify-between gap-2 px-3 py-2">
-                <Status status="warn" size="sm">
-                  Poisoned
-                </Status>
-                <span className="type-code-sm text-text-2">dec_ab977421</span>
-              </div>
-              <div className="flex items-center justify-between gap-2 px-3 py-2">
-                <Status status="ok" size="sm">
-                  Restored
-                </Status>
-                <span className="type-code-sm text-text-2">fact_ad40f3b5</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Cell E: Why Strata */}
-          <div className="flex flex-col gap-4 p-6 sm:p-8 lg:col-span-8">
-            <div className="flex flex-col gap-1.5">
-              <h4 className="type-heading-sm text-text-1">Why Strata</h4>
-              <p className="type-body-sm text-text-2">
-                Zero cloud lock-in, zero extra LLM extraction cost, and zero Neo4j server, powered
-                by embedded Relate.
-              </p>
-            </div>
-
-            <Table size="sm" aria-label="Why Strata comparison">
-              <TableHeader>
-                <TableRow>
-                  <TableHead>System</TableHead>
-                  <TableHead>Storage and infra</TableHead>
-                  <TableHead>LLM extraction</TableHead>
-                  <TableHead>Time-travel and rollback</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {COMPARISON_ROWS.map((row) => (
-                  <TableRow key={row.system}>
-                    <TableCell>
-                      <span className="inline-flex items-center gap-2">
-                        <span>{row.system}</span>
-                        {row.tag ? (
-                          <Tag variant="ok" size="sm">
-                            {row.tag}
-                          </Tag>
-                        ) : null}
-                      </span>
-                    </TableCell>
-                    <TableCell>{row.storage}</TableCell>
-                    <TableCell>{row.extraction}</TableCell>
-                    <TableCell>{row.temporal}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        </div>
+        <Table size="sm" aria-label="Why Strata comparison">
+          <TableHeader>
+            <TableRow>
+              <TableHead>System</TableHead>
+              <TableHead>Storage and setup</TableHead>
+              <TableHead>Extra LLM cost</TableHead>
+              <TableHead>Time rewind and undo</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {COMPARISON_ROWS.map((row) => (
+              <TableRow key={row.system}>
+                <TableCell>
+                  <span className="inline-flex items-center gap-2">
+                    <span>{row.system}</span>
+                    {row.tag ? (
+                      <Tag variant="ok" size="sm">
+                        {row.tag}
+                      </Tag>
+                    ) : null}
+                  </span>
+                </TableCell>
+                <TableCell>{row.storage}</TableCell>
+                <TableCell>{row.extraction}</TableCell>
+                <TableCell>{row.temporal}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       </section>
     </main>
   );
