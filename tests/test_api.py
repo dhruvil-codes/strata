@@ -557,7 +557,13 @@ def test_open_store_loopback_guard_and_remote_override(
         pass
 
     app = create_app(db_path=store_a)
-    with TestClient(app, client=("192.0.2.55", 54321)) as remote_client:
+
+    async def remote_app(scope, receive, send):
+        if scope["type"] == "http":
+            scope = {**scope, "client": ("192.0.2.55", 54321)}
+        await app(scope, receive, send)
+
+    with TestClient(remote_app) as remote_client:
         denied = remote_client.post("/api/open", json={"db_path": str(store_b)})
         assert denied.status_code == 403
         assert remote_client.get("/api/health").json()["db_path"] == str(store_a.resolve())
