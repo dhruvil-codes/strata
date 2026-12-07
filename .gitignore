@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local Strata workspace database (keep demo/strata.rl tracked)
+/strata.rl
+/strata.rl-*
+!demo/strata.rl
+
+# Frontend dependencies and build output
+ui/node_modules/
+ui/dist/
+
+# Local agent directories
+.agents/
+.claude/
+
+# OS and logs
+.DS_Store
+*.log
