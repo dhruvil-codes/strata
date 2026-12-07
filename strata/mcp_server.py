@@ -1,0 +1,273 @@
+"""MCP server and proxy-first client for Strata."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+
+try:
+    # mcp >= 2.0
+    from mcp.server.mcpserver import MCPServer as FastMCP
+except ImportError:
+    # mcp 1.x
+    from mcp.server.fastmcp import FastMCP
+
+from strata.store import StrataStore
+
+DEFAULT_SERVER_URL = "http://127.0.0.1:8765"
+
+
+class StrataProxyClient:
+    """Proxy operations to a running `strata serve` instance, else open StrataStore directly.
+
+    Relate enforces a single-writer OS process lock per `.rl` file. Probing the local
+    HTTP server first avoids `storage locked` errors when the Web UI and a coding agent
+    share the same `./strata.rl` database.
+    """
+
+    def __init__(
+        self,
+        db_path: str | Path | None = None,
+        server_url: str | None = None,
+        probe_timeout: float = 0.5,
+        request_timeout: float = 15.0,
+    ) -> None:
+        raw_db = db_path if db_path is not None else os.environ.get("STRATA_DB", "./strata.rl")
+        self.db_path = Path(raw_db).expanduser().resolve()
+        env_url = os.environ.get("STRATA_URL")
+        self.url_explicit = bool(server_url or env_url)
+        self.server_url = (server_url or env_url or DEFAULT_SERVER_URL).rstrip("/")
+        self.probe_timeout = probe_timeout
+        self.request_timeout = request_timeout
+
+    def active_server_url(self) -> str | None:
+        """Return server_url if a compatible `strata serve` process is reachable."""
+        try:
+            with httpx.Client(timeout=self.probe_timeout) as client:
+                resp = client.get(f"{self.server_url}/api/health")
+                if resp.status_code != 200:
+                    return None
+                data = resp.json()
+                if self.url_explicit:
+                    return self.server_url
+                remote_db = data.get("db_path")
+                if remote_db and Path(remote_db).expanduser().resolve() == self.db_path:
+                    return self.server_url
+                return None
+        except Exception:
+            return None
+
+    @staticmethod
+    def _raise_for_api_error(resp: httpx.Response) -> None:
+        if resp.status_code < 400:
+            return
+        detail = resp.text
+        try:
+            body = resp.json()
+            if isinstance(body, dict) and "detail" in body:
+                detail = str(body["detail"])
+        except Exception:
+            pass
+        if resp.status_code == 404:
+            raise LookupError(detail)
+        if resp.status_code == 422:
+            raise ValueError(detail)
+        raise RuntimeError(f"Strata API error ({resp.status_code}): {detail}")
+
+    def remember(
+        self,
+        entity: str,
+        slot: str,
+        text: str,
+        tool: str = "agent",
+        source: str = "session",
+        kind: str = "tool_call",
+        session: str = "default",
+        valid_from: str | None = None,
+        recorded_at: str | None = None,
+        entity_kind: str = "component",
+    ) -> dict[str, Any]:
+        url = self.active_server_url()
+        if url is not None:
+            payload = {
+                "entity": entity,
+                "slot": slot,
+                "text": text,
+                "tool": tool,
+                "source": source,
+                "kind": kind,
+                "session": session,
+                "valid_from": valid_from,
+                "recorded_at": recorded_at,
+                "entity_kind": entity_kind,
+            }
+            with httpx.Client(timeout=self.request_timeout) as client:
+                resp = client.post(f"{url}/api/remember", json=payload)
+                self._raise_for_api_error(resp)
+                return resp.json()
+
+        with StrataStore(self.db_path) as store:
+            return store.remember(
+                entity=entity,
+                slot=slot,
+                text=text,
+                tool=tool,
+                source=source,
+                kind=kind,
+                session=session,
+                valid_from=valid_from,
+                recorded_at=recorded_at,
+                entity_kind=entity_kind,
+            )
+
+    def recall(
+        self,
+        query: str = "",
+        entity: str | None = None,
+        as_of: str | None = None,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        url = self.active_server_url()
+        if url is not None:
+            params: dict[str, Any] = {"q": query, "limit": limit}
+            if entity is not None:
+                params["entity"] = entity
+            if as_of is not None:
+                params["as_of"] = as_of
+            with httpx.Client(timeout=self.request_timeout) as client:
+                resp = client.get(f"{url}/api/recall", params=params)
+                self._raise_for_api_error(resp)
+                return resp.json()
+
+        with StrataStore(self.db_path) as store:
+            facts, cypher_used, norm_as_of = store.recall_with_meta(
+                query=query,
+                entity=entity,
+                as_of=as_of,
+                limit=limit,
+            )
+            return {
+                "facts": facts,
+                "as_of": norm_as_of,
+                "count": len(facts),
+                "cypher_used": cypher_used,
+            }
+
+    def record_decision(
+        self,
+        summary: str,
+        fact_ids: list[str],
+        at: str | None = None,
+    ) -> dict[str, Any]:
+        url = self.active_server_url()
+        if url is not None:
+            payload = {"summary": summary, "fact_ids": fact_ids, "at": at}
+            with httpx.Client(timeout=self.request_timeout) as client:
+                resp = client.post(f"{url}/api/decision", json=payload)
+                self._raise_for_api_error(resp)
+                return resp.json()
+
+        with StrataStore(self.db_path) as store:
+            return store.record_decision(summary=summary, fact_ids=fact_ids, at=at)
+
+    def trace(self, node_id: str) -> dict[str, Any]:
+        url = self.active_server_url()
+        if url is not None:
+            with httpx.Client(timeout=self.request_timeout) as client:
+                resp = client.get(f"{url}/api/trace/{quote(node_id, safe='')}")
+                self._raise_for_api_error(resp)
+                return resp.json()
+
+        with StrataStore(self.db_path) as store:
+            return store.trace(node_id)
+
+    def quarantine(
+        self,
+        target_id: str,
+        reason: str,
+        by: str = "human",
+    ) -> dict[str, Any]:
+        url = self.active_server_url()
+        if url is not None:
+            payload = {"target_id": target_id, "reason": reason, "by": by}
+            with httpx.Client(timeout=self.request_timeout) as client:
+                resp = client.post(f"{url}/api/quarantine", json=payload)
+                self._raise_for_api_error(resp)
+                return resp.json()
+
+        with StrataStore(self.db_path) as store:
+            return store.quarantine(target_id=target_id, reason=reason, by=by)
+
+
+def create_mcp_server(
+    db_path: str | Path | None = None,
+    server_url: str | None = None,
+) -> FastMCP:
+    """Create and configure the Strata FastMCP/MCPServer with all 5 memory tools."""
+    mcp_server = FastMCP("strata")
+    client = StrataProxyClient(db_path=db_path, server_url=server_url)
+
+    @mcp_server.tool()
+    def strata_remember(
+        entity: str,
+        slot: str,
+        text: str,
+        tool: str = "agent",
+        source: str = "session",
+        valid_from: str | None = None,
+    ) -> dict[str, Any]:
+        """Record a project fact with provenance and supersede any prior active fact in the same slot."""
+        return client.remember(
+            entity=entity,
+            slot=slot,
+            text=text,
+            tool=tool,
+            source=source,
+            valid_from=valid_from,
+        )
+
+    @mcp_server.tool()
+    def strata_recall(
+        query: str = "",
+        entity: str | None = None,
+        as_of: str | None = None,
+    ) -> dict[str, Any]:
+        """Recall active (or historical as_of) facts with provenance and supersedes history."""
+        return client.recall(query=query, entity=entity, as_of=as_of)
+
+    @mcp_server.tool()
+    def strata_record_decision(
+        summary: str,
+        fact_ids: list[str],
+    ) -> dict[str, Any]:
+        """Record a concrete code or architecture decision linked to the facts it relied on."""
+        return client.record_decision(summary=summary, fact_ids=fact_ids)
+
+    @mcp_server.tool()
+    def strata_trace(node_id: str) -> dict[str, Any]:
+        """Trace a Decision, Fact, or Episode to its root Episode, supersedes chain, and full blast radius."""
+        return client.trace(node_id)
+
+    @mcp_server.tool()
+    def strata_quarantine(target_id: str, reason: str) -> dict[str, Any]:
+        """Quarantine a bad Episode or Fact, flag poisoned Decisions, and restore the prior valid Fact."""
+        return client.quarantine(target_id=target_id, reason=reason, by="agent")
+
+    return mcp_server
+
+
+def run_mcp_server(
+    db_path: str | Path | None = None,
+    server_url: str | None = None,
+) -> None:
+    """Run the Strata MCP server over stdio."""
+    server = create_mcp_server(db_path=db_path, server_url=server_url)
+    server.run(transport="stdio")
+
+
+if __name__ == "__main__":
+    run_mcp_server()
