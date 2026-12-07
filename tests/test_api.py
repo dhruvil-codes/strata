@@ -261,6 +261,45 @@ def test_cli_install_zero_flag_and_idempotency(tmp_path: Path, monkeypatch: pyte
     assert claude_text_2 == claude_text_1
 
 
+def test_cli_install_empty_dir_strict_idempotency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Running `strata install` twice in an empty dir must not self-detect its own files."""
+    runner = CliRunner()
+    project_dir = tmp_path / "empty_project"
+    project_dir.mkdir()
+    fake_home = tmp_path / "empty_home"
+    fake_home.mkdir()
+
+    monkeypatch.chdir(project_dir)
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("PATH", "")
+
+    def _snapshot(root_dir: Path) -> dict[str, bytes]:
+        snap: dict[str, bytes] = {}
+        for p in sorted(root_dir.rglob("*")):
+            if p.is_file():
+                rel = p.relative_to(root_dir).as_posix()
+                snap[rel] = p.read_bytes()
+        return snap
+
+    res1 = runner.invoke(cli_app, ["install"])
+    assert res1.exit_code == 0, res1.output
+    assert "Detected coding agents: none locally" in res1.output
+
+    snap1 = _snapshot(project_dir)
+    assert sorted(snap1.keys()) == [".cursor/mcp.json", ".mcp.json", "SKILL.md", "strata.rl"]
+
+    res2 = runner.invoke(cli_app, ["install"])
+    assert res2.exit_code == 0, res2.output
+    assert "Detected coding agents: none locally" in res2.output
+
+    snap2 = _snapshot(project_dir)
+    assert sorted(snap2.keys()) == sorted(snap1.keys())
+    for rel in [".cursor/mcp.json", ".mcp.json", "SKILL.md"]:
+        assert snap2[rel] == snap1[rel]
+
+
 def test_cli_remember_recall_trace_quarantine_and_demo_builder(tmp_path: Path) -> None:
     runner = CliRunner()
     db = tmp_path / "cli.rl"
