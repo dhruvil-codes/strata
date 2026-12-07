@@ -267,7 +267,7 @@ export default function App() {
           </header>
 
           {activeView === 'overview' ? (
-            <Overview onOpenDebugger={() => handleViewChange('debugger')} />
+            <Overview theme={theme} onOpenDebugger={() => handleViewChange('debugger')} />
           ) : (
             <>
               {/* Connection error banner */}
