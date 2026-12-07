@@ -273,6 +273,7 @@ def test_cli_install_empty_dir_strict_idempotency(
 
     monkeypatch.chdir(project_dir)
     monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
     monkeypatch.setenv("PATH", "")
 
     def _snapshot(root_dir: Path) -> dict[str, bytes]:
