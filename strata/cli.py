@@ -139,6 +139,22 @@ def _upsert_sentinel_block(path: Path, header: str = "") -> str:
     return "created"
 
 
+def _has_non_strata_mcp_servers(path: Path) -> bool:
+    """Return True if an MCP JSON config exists and defines any server other than `strata`."""
+    if not path.is_file():
+        return False
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    if not isinstance(loaded, dict):
+        return False
+    servers = loaded.get("mcpServers")
+    if not isinstance(servers, dict):
+        return False
+    return any(name != "strata" for name in servers)
+
+
 def _detect_agents(project_dir: Path, home_dir: Path | None = None) -> list[str]:
     """Auto-detect coding agents via project files, home markers, and PATH binaries."""
     home = home_dir if home_dir is not None else Path.home()
@@ -148,20 +164,22 @@ def _detect_agents(project_dir: Path, home_dir: Path | None = None) -> list[str]
         (
             "Claude Code",
             [
-                project_dir / ".mcp.json",
                 project_dir / "CLAUDE.md",
+                project_dir / ".claude",
                 home / ".claude",
             ],
             "claude",
+            _has_non_strata_mcp_servers(project_dir / ".mcp.json"),
         ),
         (
             "Cursor",
             [
-                project_dir / ".cursor",
                 project_dir / ".cursorrules",
+                project_dir / ".cursor" / "rules",
                 home / ".cursor",
             ],
             "cursor",
+            _has_non_strata_mcp_servers(project_dir / ".cursor" / "mcp.json"),
         ),
         (
             "Windsurf",
@@ -171,6 +189,7 @@ def _detect_agents(project_dir: Path, home_dir: Path | None = None) -> list[str]
                 home / ".codeium" / "windsurf",
             ],
             "windsurf",
+            False,
         ),
         (
             "Gemini CLI",
@@ -180,6 +199,7 @@ def _detect_agents(project_dir: Path, home_dir: Path | None = None) -> list[str]
                 home / ".gemini",
             ],
             "gemini",
+            False,
         ),
         (
             "Codex",
@@ -189,6 +209,7 @@ def _detect_agents(project_dir: Path, home_dir: Path | None = None) -> list[str]
                 home / ".codex",
             ],
             "codex",
+            False,
         ),
         (
             "Antigravity",
@@ -197,11 +218,12 @@ def _detect_agents(project_dir: Path, home_dir: Path | None = None) -> list[str]
                 home / ".antigravity",
             ],
             "antigravity",
+            False,
         ),
     ]
 
-    for name, marker_paths, binary in checks:
-        if any(p.exists() for p in marker_paths) or shutil.which(binary) is not None:
+    for name, marker_paths, binary, extra_match in checks:
+        if extra_match or any(p.exists() for p in marker_paths) or shutil.which(binary) is not None:
             detected.append(name)
 
     return detected
