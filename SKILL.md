@@ -5,25 +5,28 @@ description: Bitemporal memory graph and provenance debugger for coding agents (
 
 # Strata Memory Protocol
 
-Use Strata to store, recall, trace, and quarantine project facts in the local `./strata.rl` graph.
+Store, recall, trace, and quarantine project facts in `./strata.rl`.
 
-## When to call each tool
+## Workflow
 
-1. **Before changing architecture, configs, auth, or API integrations**, call `strata_recall(query=..., entity=...)` to inspect active facts and their provenance.
-2. **After discovering a project convention, fixing a bug, or confirming a system behavior**, call `strata_remember(entity, slot, text, tool, source)` with:
-   - `entity`: canonical component/service name (e.g., `"PaymentService"`).
-   - `slot`: stable key holding one active fact at a time (e.g., `"paymentservice/auth_mode"`).
-   - `text`: clear, self-contained fact statement.
-   - `tool`: the tool that produced the evidence (e.g., `"Read"`, `"FetchUrl"`, `"Execute"`).
-   - `source`: exact file path, URL, or command that backs the fact (e.g., `"docs/auth.md"`).
-3. **When making a concrete code or config change based on recalled facts**, call `strata_record_decision(summary, fact_ids)` with the IDs of the facts you relied on.
-4. **When a remembered fact turns out to be stale, wrong, or misleading**, call `strata_trace(node_id)` to see the root `Episode` and every `Decision` affected, then call `strata_quarantine(target_id, reason)` to reject the bad episode, flag poisoned decisions, and restore the prior valid fact.
+1. **Recall before editing.** Before changing architecture, configs, auth, or API integrations, call `strata_recall(query=..., entity=...)` (optional `as_of` ISO-8601 UTC timestamp) to check active facts and where they came from.
+2. **Remember with provenance.** After confirming a project convention, fixing a bug, or verifying system behavior, call `strata_remember(entity, slot, text, tool, source)` (optional `valid_from`):
+   - `entity`: component or service name (for example, `"PaymentService"`).
+   - `slot`: stable key holding one active fact at a time (for example, `"paymentservice/auth_mode"`). Writing to an existing slot supersedes the prior fact without deleting it.
+   - `text`: concrete, self-contained statement of the fact.
+   - `tool`: tool that produced the evidence (for example, `"Read"`, `"FetchUrl"`, `"Execute"`).
+   - `source`: exact file path, URL, or command backing the claim (for example, `"docs/auth.md"`).
+3. **Link decisions to facts.** When making a code or config change based on recalled facts, call `strata_record_decision(summary, fact_ids)` with the IDs of the facts you relied on.
+4. **Trace and quarantine bad facts.** If a stored fact turns out to be stale or wrong, call `strata_trace(node_id)` to find its root `Episode` and every `Decision` that depended on it. Then call `strata_quarantine(target_id, reason)` to reject that episode, mark dependent decisions as poisoned, and restore the prior valid fact.
 
-## CLI equivalents
+## CLI fallback
 
-If MCP tools are unavailable, use the JSON CLI directly:
+When MCP tools are not wired up, run the JSON CLI commands directly:
 
-- `strata recall --entity PaymentService`
-- `strata remember --entity PaymentService --slot paymentservice/auth_mode --text "..." --tool Read --source docs/auth.md`
-- `strata trace <fact_or_decision_id>`
-- `strata quarantine <fact_or_episode_id> --reason "..."`
+```bash
+strata recall --entity PaymentService
+strata remember --entity PaymentService --slot paymentservice/auth_mode --text "..." --tool Read --source docs/auth.md
+strata decision --summary "..." --fact-id <fact_id>
+strata trace <fact_or_decision_id>
+strata quarantine <fact_or_episode_id> --reason "..."
+```
