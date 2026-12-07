@@ -55,6 +55,40 @@ class QuarantineRequest(BaseModel):
     by: str = "human"
 
 
+class BatchFactItem(BaseModel):
+    entity: str = Field(..., min_length=1)
+    slot: str = Field(..., min_length=1)
+    text: str = Field(..., min_length=1)
+    ref: str | None = None
+    tool: str | None = None
+    source: str | None = None
+    kind: str | None = None
+    session: str | None = None
+    valid_from: str | None = None
+    recorded_at: str | None = None
+    entity_kind: str = "component"
+    episode_id: str | None = None
+    episode_text: str | None = None
+
+
+class BatchDecisionItem(BaseModel):
+    summary: str = Field(..., min_length=1)
+    fact_ids: list[str] = Field(default_factory=list)
+    fact_refs: list[str] = Field(default_factory=list)
+    fact_slots: list[str] = Field(default_factory=list)
+    at: str | None = None
+
+
+class BatchRequest(BaseModel):
+    facts: list[BatchFactItem] = Field(default_factory=list)
+    decisions: list[BatchDecisionItem] = Field(default_factory=list)
+    session: str = "default"
+    tool: str = "agent"
+    source: str = "session"
+    kind: str = "tool_call"
+    recorded_at: str | None = None
+
+
 class OpenStoreRequest(BaseModel):
     db_path: str = ""
 
@@ -342,6 +376,25 @@ def create_app(
                     episode_id=payload.episode_id,
                     episode_text=payload.episode_text,
                 )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/batch")
+    def post_batch(request: Request, payload: BatchRequest) -> dict[str, Any]:
+        with store_lock:
+            active = _get_store_locked(request)
+            try:
+                return active.remember_batch(
+                    facts=[item.model_dump() for item in payload.facts],
+                    decisions=[item.model_dump() for item in payload.decisions],
+                    session=payload.session,
+                    tool=payload.tool,
+                    source=payload.source,
+                    kind=payload.kind,
+                    recorded_at=payload.recorded_at,
+                )
+            except LookupError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
 

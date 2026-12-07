@@ -1,9 +1,11 @@
+import { useMemo } from 'react';
 import { formatShortTick, formatUtcTimestamp, type GraphMode } from '@/api';
 import { ChevronLeft, ChevronRight, Icon, Time, Undo } from '@/components/sodium/icon';
 import { Button } from '@/components/sodium/ui/button';
 import { Frame, FrameActions, FrameBody, FrameHeader, FrameTitle, FrameValue } from '@/components/sodium/ui/frame';
 import { SegmentedControl, SegmentedControlItem } from '@/components/sodium/ui/segmented-control';
 import { Slider } from '@/components/sodium/ui/slider';
+import { Tag } from '@/components/sodium/ui/tag';
 
 interface TimeSliderProps {
   timeline: string[];
@@ -13,43 +15,111 @@ interface TimeSliderProps {
   onModeChange: (nextMode: GraphMode) => void;
 }
 
+interface TimelineBucket {
+  at: string;
+  firstAt: string;
+  count: number;
+  timestamps: string[];
+}
+
+const BUCKET_WINDOW_MS = 60_000;
+const MAX_TICK_BUTTONS = 6;
+
+function buildTimelineBuckets(timeline: string[]): TimelineBucket[] {
+  const buckets: TimelineBucket[] = [];
+  for (const ts of timeline) {
+    const ms = Date.parse(ts);
+    const prev = buckets[buckets.length - 1];
+    if (prev && !Number.isNaN(ms)) {
+      const prevStart = Date.parse(prev.firstAt);
+      if (!Number.isNaN(prevStart) && Math.abs(ms - prevStart) < BUCKET_WINDOW_MS) {
+        prev.at = ts;
+        prev.count += 1;
+        prev.timestamps.push(ts);
+        continue;
+      }
+    }
+    buckets.push({
+      at: ts,
+      firstAt: ts,
+      count: 1,
+      timestamps: [ts],
+    });
+  }
+  return buckets;
+}
+
+function selectTickIndices(total: number, activeIndex: number, maxTicks = MAX_TICK_BUTTONS): number[] {
+  if (total <= maxTicks) {
+    return Array.from({ length: total }, (_, i) => i);
+  }
+  const indices = new Set<number>([0, total - 1]);
+  if (activeIndex >= 0 && activeIndex < total) {
+    indices.add(activeIndex);
+  }
+  const slots = maxTicks - indices.size;
+  if (slots > 0) {
+    const step = (total - 1) / (maxTicks - 1);
+    for (let i = 1; i < maxTicks - 1 && indices.size < maxTicks; i += 1) {
+      indices.add(Math.round(i * step));
+    }
+  }
+  return Array.from(indices).sort((a, b) => a - b);
+}
+
 export function TimeSlider({ timeline, at, mode, onAtChange, onModeChange }: TimeSliderProps) {
-  const count = timeline.length;
-  const activeIndex = at ? timeline.indexOf(at) : count - 1;
-  const clampedIndex = count > 0 ? Math.max(0, activeIndex === -1 ? count - 1 : activeIndex) : 0;
+  const buckets = useMemo(() => buildTimelineBuckets(timeline), [timeline]);
+  const count = buckets.length;
+
+  const activeIndex = useMemo(() => {
+    if (!at || count === 0) return Math.max(0, count - 1);
+    const exact = buckets.findIndex((b) => b.at === at || b.timestamps.includes(at));
+    if (exact >= 0) return exact;
+    return count - 1;
+  }, [at, buckets, count]);
+
+  const clampedIndex = count > 0 ? Math.min(Math.max(0, activeIndex), count - 1) : 0;
+  const currentBucket = count > 0 ? buckets[clampedIndex] : null;
   const isLive = at === null;
+
+  const tickIndices = useMemo(
+    () => selectTickIndices(count, isLive ? -1 : clampedIndex, MAX_TICK_BUTTONS),
+    [count, isLive, clampedIndex],
+  );
 
   const handleSliderChange = (value: number | readonly number[]) => {
     if (count === 0) return;
     const raw = Array.isArray(value) ? value[0] : value;
     const idx = Math.min(Math.max(0, Math.round(raw)), count - 1);
-    onAtChange(timeline[idx] ?? null);
+    onAtChange(buckets[idx]?.at ?? null);
   };
 
   const handleStep = (delta: number) => {
     if (count === 0) return;
     const base = isLive ? count - 1 : clampedIndex;
     const nextIdx = Math.min(Math.max(0, base + delta), count - 1);
-    onAtChange(timeline[nextIdx] ?? null);
+    onAtChange(buckets[nextIdx]?.at ?? null);
   };
 
   const modeCaption =
     mode === 'belief'
-      ? 'What the agent thought at this timestamp.'
-      : 'What was actually valid at this timestamp after review.';
+      ? 'What the agent believed at this point in time.'
+      : 'What was actually valid at this point after later reviews.';
 
   return (
-    <Frame aria-label="Bitemporal timeline">
+    <Frame aria-label="Memory timeline">
       <FrameHeader>
         <FrameTitle>Timeline</FrameTitle>
         <FrameValue meta className="hidden sm:inline">
-          {isLive ? 'Live full graph' : `${formatUtcTimestamp(at)} (${clampedIndex + 1} of ${count})`}
+          {isLive
+            ? 'Current memory state'
+            : `${formatUtcTimestamp(at)} (${clampedIndex + 1} of ${count})`}
         </FrameValue>
         <FrameActions>
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="Previous timestamp"
+            aria-label="Previous checkpoint"
             disabled={count === 0 || (!isLive && clampedIndex <= 0)}
             onClick={() => handleStep(-1)}
           >
@@ -58,7 +128,7 @@ export function TimeSlider({ timeline, at, mode, onAtChange, onModeChange }: Tim
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="Next timestamp"
+            aria-label="Next checkpoint"
             disabled={count === 0 || isLive || clampedIndex >= count - 1}
             onClick={() => handleStep(1)}
           >
@@ -82,15 +152,15 @@ export function TimeSlider({ timeline, at, mode, onAtChange, onModeChange }: Tim
             <SegmentedControl
               size="sm"
               value={mode}
-              aria-label="Graph time mode"
+              aria-label="Memory view mode"
               onValueChange={(next) => {
                 if (next === 'belief' || next === 'truth') {
                   onModeChange(next);
                 }
               }}
             >
-              <SegmentedControlItem value="belief">Belief</SegmentedControlItem>
-              <SegmentedControlItem value="truth">Truth</SegmentedControlItem>
+              <SegmentedControlItem value="belief">Agent&apos;s View</SegmentedControlItem>
+              <SegmentedControlItem value="truth">Verified Truth</SegmentedControlItem>
             </SegmentedControl>
             <p className="type-caption text-text-2">{modeCaption}</p>
           </div>
@@ -98,8 +168,13 @@ export function TimeSlider({ timeline, at, mode, onAtChange, onModeChange }: Tim
           <div className="flex items-center gap-2 text-text-2">
             <Icon icon={Time} size={14} />
             <span className="type-code-sm text-text-1">
-              {isLive ? 'Current store state' : formatUtcTimestamp(at)}
+              {isLive ? 'Current memory state' : formatUtcTimestamp(at)}
             </span>
+            {currentBucket && currentBucket.count > 1 ? (
+              <Tag size="sm" variant="neutral">
+                {currentBucket.count} updates
+              </Tag>
+            ) : null}
           </div>
         </div>
 
@@ -113,19 +188,23 @@ export function TimeSlider({ timeline, at, mode, onAtChange, onModeChange }: Tim
               value={clampedIndex}
               onValueChange={handleSliderChange}
             />
-            <div className="flex flex-wrap items-center gap-1">
-              {timeline.map((ts, index) => {
-                const selected = !isLive && ts === at;
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              {tickIndices.map((idx) => {
+                const bucket = buckets[idx];
+                const selected = !isLive && idx === clampedIndex;
                 return (
                   <Button
-                    key={ts}
+                    key={bucket.at}
                     variant={selected ? 'secondary' : 'ghost'}
                     size="sm"
                     aria-pressed={selected}
-                    onClick={() => onAtChange(ts)}
+                    onClick={() => onAtChange(bucket.at)}
                   >
-                    <span className="type-micro">T{index + 1}</span>
-                    <span className="type-code-sm">{formatShortTick(ts)}</span>
+                    <span className="type-micro">T{idx + 1}</span>
+                    <span className="type-code-sm">{formatShortTick(bucket.at)}</span>
+                    {bucket.count > 1 ? (
+                      <span className="type-micro text-text-3">({bucket.count})</span>
+                    ) : null}
                   </Button>
                 );
               })}
@@ -133,9 +212,9 @@ export function TimeSlider({ timeline, at, mode, onAtChange, onModeChange }: Tim
           </div>
         ) : (
           <p className="type-caption text-text-3">
-            {count === 1
-              ? `Single recorded timestamp: ${formatUtcTimestamp(timeline[0])}.`
-              : 'Record episodes and facts to scrub across time.'}
+            {count === 1 && currentBucket
+              ? `Single checkpoint: ${formatUtcTimestamp(currentBucket.at)}${currentBucket.count > 1 ? ` (${currentBucket.count} updates)` : ''}.`
+              : 'Record memories from your coding agent to scrub across time.'}
           </p>
         )}
       </FrameBody>

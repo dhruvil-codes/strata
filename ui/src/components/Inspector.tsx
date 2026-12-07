@@ -3,11 +3,10 @@ import {
   formatUtcTimestamp,
   type GraphEdge,
   type GraphNode,
-  type NodeStatus,
   type QuarantineResponse,
   type TraceResponse,
 } from '@/api';
-import { Branch, Icon, WarningAlt } from '@/components/sodium/icon';
+import { ArrowLeft, Branch, Icon, Search, WarningAlt } from '@/components/sodium/icon';
 import { Alert, AlertDescription, AlertTitle } from '@/components/sodium/ui/alert';
 import { Button } from '@/components/sodium/ui/button';
 import { CopyButton } from '@/components/sodium/ui/copy-button';
@@ -19,6 +18,13 @@ import { Input } from '@/components/sodium/ui/input';
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemLink, ItemMeta, ItemTitle } from '@/components/sodium/ui/item';
 import { Status } from '@/components/sodium/ui/status';
 import { Tag } from '@/components/sodium/ui/tag';
+import {
+  formatNodeHeadline,
+  formatPropertyLabel,
+  kindLabel,
+  statusBadge,
+  tagVariantForStatus,
+} from '@/lib/labels';
 
 interface InspectorProps {
   selectedNode: GraphNode | null;
@@ -26,45 +32,32 @@ interface InspectorProps {
   allEdges: GraphEdge[];
   trace: TraceResponse | null;
   traceLoading: boolean;
+  searchQuery: string;
+  searchMatchedIds: Set<string> | null;
   quarantineResult: QuarantineResponse | null;
   quarantinePending: boolean;
   quarantineError: string | null;
   onSelectNode: (nodeId: string) => void;
+  onClearSelection: () => void;
   onQuarantine: (targetId: string, reason: string) => Promise<void>;
 }
 
-function statusToSodium(status: NodeStatus | string | null): {
-  kind: 'ok' | 'warn' | 'fail' | 'idle';
-  label: string;
-} {
-  switch (status) {
-    case 'active':
-      return { kind: 'ok', label: 'Active' };
-    case 'ok':
-      return { kind: 'ok', label: 'Valid' };
-    case 'superseded':
-      return { kind: 'idle', label: 'Superseded' };
-    case 'quarantined':
-      return { kind: 'fail', label: 'Quarantined' };
-    case 'poisoned':
-      return { kind: 'fail', label: 'Poisoned' };
-    default:
-      return { kind: 'idle', label: 'Recorded' };
-  }
+interface ComponentGroup {
+  id: string;
+  entityNode: GraphNode | null;
+  name: string;
+  facts: GraphNode[];
+  decisions: GraphNode[];
+  activeCount: number;
+  oldCount: number;
+  rejectedCount: number;
 }
 
-function tagVariantForStatus(status: NodeStatus | string | null): 'ok' | 'warn' | 'fail' | 'neutral' {
-  switch (status) {
-    case 'active':
-    case 'ok':
-      return 'ok';
-    case 'quarantined':
-    case 'poisoned':
-      return 'fail';
-    default:
-      return 'neutral';
-  }
-}
+const FACT_STATUS_RANK: Record<string, number> = {
+  active: 0,
+  quarantined: 1,
+  superseded: 2,
+};
 
 export function Inspector({
   selectedNode,
@@ -72,18 +65,21 @@ export function Inspector({
   allEdges,
   trace,
   traceLoading,
+  searchQuery,
+  searchMatchedIds,
   quarantineResult,
   quarantinePending,
   quarantineError,
   onSelectNode,
+  onClearSelection,
   onQuarantine,
 }: InspectorProps) {
   const defaultReason = useMemo(() => {
     const source = trace?.root_episode?.source || selectedNode?.properties.source;
     if (source) {
-      return `Unverified or stale source (${source}); restore prior verified fact`;
+      return `Unverified or stale source (${source}); restore previous verified memory`;
     }
-    return 'Incorrect memory from stale source; rollback to prior verified fact';
+    return 'Incorrect memory from stale source; restore previous verified memory';
   }, [trace?.root_episode?.source, selectedNode?.properties.source]);
 
   const [reason, setReason] = useState(defaultReason);
@@ -94,11 +90,140 @@ export function Inspector({
 
   const nodeMap = useMemo(() => new Map(allNodes.map((n) => [n.id, n])), [allNodes]);
 
-  const quickPickNodes = useMemo(() => {
-    const decisions = allNodes.filter((n) => n.kind === 'Decision');
+  const componentGroups = useMemo<ComponentGroup[]>(() => {
+    const entities = allNodes.filter((n) => n.kind === 'Entity');
     const facts = allNodes.filter((n) => n.kind === 'Fact');
-    return [...decisions, ...facts].slice(0, 8);
-  }, [allNodes]);
+    const decisions = allNodes.filter((n) => n.kind === 'Decision');
+
+    const groupsById = new Map<string, ComponentGroup>();
+    for (const entity of entities) {
+      groupsById.set(entity.id, {
+        id: entity.id,
+        entityNode: entity,
+        name: formatNodeHeadline(entity),
+        facts: [],
+        decisions: [],
+        activeCount: 0,
+        oldCount: 0,
+        rejectedCount: 0,
+      });
+    }
+
+    const factToEntityIds = new Map<string, string[]>();
+    for (const edge of allEdges) {
+      if (edge.type === 'ABOUT' && groupsById.has(edge.target)) {
+        const list = factToEntityIds.get(edge.source) ?? [];
+        list.push(edge.target);
+        factToEntityIds.set(edge.source, list);
+      }
+    }
+
+    const ensureGeneral = (): ComponentGroup => {
+      let group = groupsById.get('__general__');
+      if (!group) {
+        group = {
+          id: '__general__',
+          entityNode: null,
+          name: 'General',
+          facts: [],
+          decisions: [],
+          activeCount: 0,
+          oldCount: 0,
+          rejectedCount: 0,
+        };
+        groupsById.set('__general__', group);
+      }
+      return group;
+    };
+
+    for (const fact of facts) {
+      const entityIds = factToEntityIds.get(fact.id);
+      const targets =
+        entityIds && entityIds.length > 0
+          ? entityIds.map((id) => groupsById.get(id)!).filter(Boolean)
+          : [ensureGeneral()];
+      for (const group of targets) {
+        group.facts.push(fact);
+        if (fact.status === 'active') group.activeCount += 1;
+        else if (fact.status === 'superseded') group.oldCount += 1;
+        else if (fact.status === 'quarantined') group.rejectedCount += 1;
+      }
+    }
+
+    for (const decision of decisions) {
+      const linkedFactEdges = allEdges.filter(
+        (e) => e.source === decision.id && e.type === 'BASED_ON',
+      );
+      const targetEntityIds = new Set<string>();
+      for (const edge of linkedFactEdges) {
+        for (const eid of factToEntityIds.get(edge.target) ?? []) {
+          targetEntityIds.add(eid);
+        }
+      }
+      if (targetEntityIds.size > 0) {
+        for (const eid of targetEntityIds) {
+          groupsById.get(eid)?.decisions.push(decision);
+        }
+      } else {
+        ensureGeneral().decisions.push(decision);
+      }
+    }
+
+    const list = Array.from(groupsById.values())
+      .filter((g) => g.facts.length > 0 || g.decisions.length > 0 || g.entityNode !== null)
+      .map((g) => ({
+        ...g,
+        facts: [...g.facts].sort(
+          (a, b) =>
+            (FACT_STATUS_RANK[a.status ?? 'active'] ?? 9) -
+            (FACT_STATUS_RANK[b.status ?? 'active'] ?? 9),
+        ),
+      }));
+
+    list.sort((a, b) => {
+      if (a.id === '__general__') return 1;
+      if (b.id === '__general__') return -1;
+      return a.name.localeCompare(b.name);
+    });
+
+    const trimmedQuery = searchQuery.trim().toLowerCase();
+    if (!trimmedQuery) {
+      return list;
+    }
+
+    return list
+      .map((group) => {
+        const componentMatches =
+          group.name.toLowerCase().includes(trimmedQuery) ||
+          (group.entityNode !== null && Boolean(searchMatchedIds?.has(group.entityNode.id)));
+        if (componentMatches) {
+          return group;
+        }
+        const matchedFacts = group.facts.filter(
+          (f) =>
+            Boolean(searchMatchedIds?.has(f.id)) ||
+            formatNodeHeadline(f).toLowerCase().includes(trimmedQuery) ||
+            (f.properties.slot ?? '').toLowerCase().includes(trimmedQuery),
+        );
+        const matchedDecisions = group.decisions.filter(
+          (d) =>
+            Boolean(searchMatchedIds?.has(d.id)) ||
+            formatNodeHeadline(d).toLowerCase().includes(trimmedQuery),
+        );
+        if (matchedFacts.length === 0 && matchedDecisions.length === 0) {
+          return null;
+        }
+        return {
+          ...group,
+          facts: matchedFacts,
+          decisions: matchedDecisions,
+          activeCount: matchedFacts.filter((f) => f.status === 'active').length,
+          oldCount: matchedFacts.filter((f) => f.status === 'superseded').length,
+          rejectedCount: matchedFacts.filter((f) => f.status === 'quarantined').length,
+        };
+      })
+      .filter((g): g is ComponentGroup => g !== null);
+  }, [allNodes, allEdges, searchQuery, searchMatchedIds]);
 
   const directBasedOnFacts = useMemo(() => {
     if (!selectedNode || selectedNode.kind !== 'Decision') return [];
@@ -106,6 +231,19 @@ export function Inspector({
       .filter((e) => e.source === selectedNode.id && e.type === 'BASED_ON')
       .map((e) => nodeMap.get(e.target))
       .filter((n): n is GraphNode => Boolean(n));
+  }, [selectedNode, allEdges, nodeMap]);
+
+  const entityMemories = useMemo(() => {
+    if (!selectedNode || selectedNode.kind !== 'Entity') return [];
+    return allEdges
+      .filter((e) => e.target === selectedNode.id && e.type === 'ABOUT')
+      .map((e) => nodeMap.get(e.source))
+      .filter((n): n is GraphNode => Boolean(n))
+      .sort(
+        (a, b) =>
+          (FACT_STATUS_RANK[a.status ?? 'active'] ?? 9) -
+          (FACT_STATUS_RANK[b.status ?? 'active'] ?? 9),
+      );
   }, [selectedNode, allEdges, nodeMap]);
 
   const priorSupersededFact = useMemo(() => {
@@ -137,7 +275,9 @@ export function Inspector({
     if (!selectedNode) return null;
     if (selectedNode.kind === 'Episode') return selectedNode.id;
     if (selectedNode.kind === 'Fact') return trace?.root_episode?.id ?? selectedNode.id;
-    if (selectedNode.kind === 'Decision') return trace?.root_episode?.id ?? directBasedOnFacts[0]?.id ?? null;
+    if (selectedNode.kind === 'Decision') {
+      return trace?.root_episode?.id ?? directBasedOnFacts[0]?.id ?? null;
+    }
     return null;
   }, [selectedNode, trace?.root_episode?.id, directBasedOnFacts]);
 
@@ -153,74 +293,166 @@ export function Inspector({
     return true;
   }, [selectedNode, quarantineTargetId, trace]);
 
+  // Default view: Grouped-by-Component list of learned memories
   if (!selectedNode) {
+    const totalVisibleMemories = componentGroups.reduce(
+      (sum, g) => sum + g.facts.length + g.decisions.length,
+      0,
+    );
+    const hasFilter = searchQuery.trim().length > 0;
+
     return (
-      <Frame variant="panel" aria-label="Node inspector">
+      <Frame variant="panel" aria-label="Memories by component">
         <FrameHeader>
-          <FrameTitle>Inspector</FrameTitle>
-          <FrameValue meta>{allNodes.length} nodes</FrameValue>
+          <FrameTitle>Memories by component</FrameTitle>
+          <FrameValue meta>
+            {componentGroups.length} {componentGroups.length === 1 ? 'component' : 'components'}
+          </FrameValue>
         </FrameHeader>
         <FrameBody padding="none" className="flex flex-col">
-          <div className="p-inset">
-            <Empty variant="plain" size="sm" reason="empty">
-              <EmptyIcon icon={Branch} />
-              <EmptyHeader>
-                <EmptyTitle>Select a node to inspect provenance</EmptyTitle>
-                <EmptyDescription>
-                  Click any node in the graph or choose a decision or fact below to trace its lineage and rollback poisoned memories.
-                </EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          </div>
-
-          {quickPickNodes.length > 0 ? (
-            <div className="rule-row">
-              <div className="px-inset py-2">
-                <p className="type-label-sm text-text-3">Recent decisions and facts</p>
-              </div>
-              <ItemGroup variant="plain">
-                {quickPickNodes.map((node) => {
-                  const st = statusToSodium(node.status);
-                  return (
-                    <Item key={node.id} size="sm">
-                      <ItemContent>
-                        <ItemTitle>
-                          <ItemLink
-                            href={`#node-${node.id}`}
-                            onClick={(e) => {
-                              e.preventDefault();
-                              onSelectNode(node.id);
-                            }}
-                          >
-                            {node.label}
-                          </ItemLink>
-                        </ItemTitle>
-                        <ItemDescription>
-                          {node.kind} / {st.label}
-                        </ItemDescription>
-                      </ItemContent>
-                      <ItemMeta>
-                        <Tag size="sm" variant={tagVariantForStatus(node.status)}>
-                          {st.label}
-                        </Tag>
-                      </ItemMeta>
-                    </Item>
-                  );
-                })}
-              </ItemGroup>
+          {componentGroups.length === 0 ? (
+            <div className="p-inset">
+              <Empty variant="plain" size="sm" reason="empty">
+                <EmptyIcon icon={hasFilter ? Search : Branch} />
+                <EmptyHeader>
+                  <EmptyTitle>
+                    {hasFilter ? 'No matching memories' : 'No learned memories yet'}
+                  </EmptyTitle>
+                  <EmptyDescription>
+                    {hasFilter
+                      ? `Nothing matched "${searchQuery.trim()}". Try another keyword or clear the search bar.`
+                      : 'Work with your coding agent or switch to another .rl store to inspect learned memories grouped by component.'}
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
             </div>
-          ) : null}
+          ) : (
+            <>
+              <div className="flex items-center justify-between gap-2 bg-well px-inset py-2">
+                <span className="type-caption text-text-2">
+                  {hasFilter
+                    ? `${totalVisibleMemories} matching items`
+                    : 'Click any component or memory to inspect its source and history.'}
+                </span>
+              </div>
+
+              <div className="max-h-140 overflow-y-auto">
+                {componentGroups.map((group) => (
+                  <div key={group.id} className="rule-row flex flex-col">
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-panel px-inset py-2">
+                      {group.entityNode ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => onSelectNode(group.entityNode!.id)}
+                        >
+                          {group.name}
+                        </Button>
+                      ) : (
+                        <span className="type-label-sm text-text-1">{group.name}</span>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {group.activeCount > 0 ? (
+                          <Tag size="sm" variant="ok">
+                            {group.activeCount} current
+                          </Tag>
+                        ) : null}
+                        {group.oldCount > 0 ? (
+                          <Tag size="sm" variant="neutral">
+                            {group.oldCount} old
+                          </Tag>
+                        ) : null}
+                        {group.rejectedCount > 0 ? (
+                          <Tag size="sm" variant="fail">
+                            {group.rejectedCount} rejected
+                          </Tag>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    {group.facts.length > 0 || group.decisions.length > 0 ? (
+                      <ItemGroup variant="plain">
+                        {group.facts.map((fact) => {
+                          const st = statusBadge(fact.status, fact.kind);
+                          return (
+                            <Item key={fact.id} size="sm">
+                              <ItemContent>
+                                <ItemTitle>
+                                  <ItemLink
+                                    href={`#item-${fact.id}`}
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      onSelectNode(fact.id);
+                                    }}
+                                  >
+                                    {formatNodeHeadline(fact)}
+                                  </ItemLink>
+                                </ItemTitle>
+                                <ItemDescription>
+                                  {fact.properties.slot ?? kindLabel(fact.kind, fact.status)}
+                                </ItemDescription>
+                              </ItemContent>
+                              <ItemMeta>
+                                <Tag size="sm" variant={tagVariantForStatus(fact.status)}>
+                                  {st.label}
+                                </Tag>
+                              </ItemMeta>
+                            </Item>
+                          );
+                        })}
+
+                        {group.decisions.map((dec) => {
+                          const st = statusBadge(dec.status, dec.kind);
+                          return (
+                            <Item key={dec.id} size="sm">
+                              <ItemContent>
+                                <ItemTitle>
+                                  <ItemLink
+                                    href={`#item-${dec.id}`}
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      onSelectNode(dec.id);
+                                    }}
+                                  >
+                                    {formatNodeHeadline(dec)}
+                                  </ItemLink>
+                                </ItemTitle>
+                                <ItemDescription>
+                                  {formatUtcTimestamp(dec.properties.at ?? dec.at)}
+                                </ItemDescription>
+                              </ItemContent>
+                              <ItemMeta>
+                                <Tag size="sm" variant={tagVariantForStatus(dec.status)}>
+                                  {st.label}
+                                </Tag>
+                              </ItemMeta>
+                            </Item>
+                          );
+                        })}
+                      </ItemGroup>
+                    ) : (
+                      <p className="px-inset py-2 type-caption text-text-3">
+                        No memories recorded for this component at this point in time.
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </FrameBody>
       </Frame>
     );
   }
 
-  const badge = statusToSodium(selectedNode.status);
+  const badge = statusBadge(selectedNode.status, selectedNode.kind);
+  const headline = formatNodeHeadline(selectedNode);
 
   return (
-    <Frame variant="panel" aria-label="Node inspector">
+    <Frame variant="panel" aria-label="Memory details">
       <FrameHeader>
-        <FrameTitle>{selectedNode.label}</FrameTitle>
+        <FrameTitle>{headline}</FrameTitle>
         <FrameStatus>
           <Status size="sm" status={badge.kind}>
             {badge.label}
@@ -229,15 +461,18 @@ export function Inspector({
       </FrameHeader>
 
       <FrameBody padding="none" className="flex flex-col">
-        {/* Identity strip */}
-        <div className="flex items-center justify-between gap-2 px-inset py-2.5">
-          <div className="flex min-w-0 items-center gap-2">
+        {/* Back to grouped list + identity row */}
+        <div className="flex items-center justify-between gap-2 bg-well px-inset py-2">
+          <Button variant="ghost" size="sm" onClick={onClearSelection}>
+            <Icon icon={ArrowLeft} size={14} />
+            All components
+          </Button>
+          <div className="flex min-w-0 items-center gap-1.5">
             <Tag size="sm" variant="neutral">
-              {selectedNode.kind}
+              {kindLabel(selectedNode.kind, selectedNode.status)}
             </Tag>
-            <code className="truncate text-text-2">{selectedNode.id}</code>
+            <CopyButton value={selectedNode.id} label="item ID" size="icon-sm" />
           </div>
-          <CopyButton value={selectedNode.id} label="node ID" size="icon-sm" />
         </div>
 
         {/* Quarantine success / failure feedback */}
@@ -246,9 +481,9 @@ export function Inspector({
             <Alert status="ok">
               <AlertTitle>Quarantine and rollback applied</AlertTitle>
               <AlertDescription>
-                Quarantined {quarantineResult.quarantined_facts.length} fact(s), marked{' '}
-                {quarantineResult.poisoned_decisions.length} decision(s) poisoned, and restored{' '}
-                {quarantineResult.restored_facts.length} prior fact(s) to active.
+                Rejected {quarantineResult.quarantined_facts.length} memory item(s), flagged{' '}
+                {quarantineResult.poisoned_decisions.length} affected decision(s), and restored{' '}
+                {quarantineResult.restored_facts.length} previous memory item(s).
               </AlertDescription>
             </Alert>
           </div>
@@ -263,36 +498,36 @@ export function Inspector({
           </div>
         ) : null}
 
-        {/* Fact details: bitemporal intervals + SUPERSEDES diff */}
+        {/* Memory (Fact) details */}
         {selectedNode.kind === 'Fact' ? (
           <>
             <div className="rule-row flex flex-col gap-2 p-inset">
-              <span className="type-label-sm text-text-3">Fact statement</span>
-              <p className="type-body-sm text-text-1">{selectedNode.properties.text ?? selectedNode.label}</p>
+              <span className="type-label-sm text-text-3">Memory statement</span>
+              <p className="type-body-sm text-text-1">{headline}</p>
             </div>
 
             <div className="rule-row px-inset py-2">
               <DataList variant="plain" orientation="vertical">
                 <DataListItem>
-                  <DataListLabel>Slot</DataListLabel>
+                  <DataListLabel>Topic</DataListLabel>
                   <DataListValue>{selectedNode.properties.slot ?? null}</DataListValue>
                 </DataListItem>
                 <DataListItem>
-                  <DataListLabel>Valid time</DataListLabel>
+                  <DataListLabel>Valid window</DataListLabel>
                   <DataListValue>
                     {formatUtcTimestamp(selectedNode.properties.validFrom)} to{' '}
                     {selectedNode.properties.validTo
                       ? formatUtcTimestamp(selectedNode.properties.validTo)
-                      : 'open'}
+                      : 'present'}
                   </DataListValue>
                 </DataListItem>
                 <DataListItem>
-                  <DataListLabel>Belief time</DataListLabel>
+                  <DataListLabel>Learned window</DataListLabel>
                   <DataListValue>
                     {formatUtcTimestamp(selectedNode.properties.recordedAt)} to{' '}
                     {selectedNode.properties.closedAt
                       ? formatUtcTimestamp(selectedNode.properties.closedAt)
-                      : 'open'}
+                      : 'present'}
                   </DataListValue>
                 </DataListItem>
               </DataList>
@@ -301,29 +536,27 @@ export function Inspector({
             {priorSupersededFact ? (
               <div className="rule-row flex flex-col gap-2 p-inset">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="type-label-sm text-text-3">Supersedes diff</span>
+                  <span className="type-label-sm text-text-3">Version history diff</span>
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => onSelectNode(priorSupersededFact.id)}
                   >
-                    Open prior fact
+                    Open older version
                   </Button>
                 </div>
                 <div className="flex flex-col gap-2 bg-well p-2.5">
                   <div className="flex flex-col gap-1">
                     <Tag size="sm" variant="outline">
-                      Prior value
+                      Previous version
                     </Tag>
                     <p className="type-body-sm text-text-2">{priorSupersededFact.text}</p>
                   </div>
                   <div className="rule-row flex flex-col gap-1 pt-2">
                     <Tag size="sm" variant={tagVariantForStatus(selectedNode.status)}>
-                      This value
+                      This version
                     </Tag>
-                    <p className="type-body-sm text-text-1">
-                      {selectedNode.properties.text ?? selectedNode.label}
-                    </p>
+                    <p className="type-body-sm text-text-1">{headline}</p>
                   </div>
                 </div>
               </div>
@@ -331,14 +564,12 @@ export function Inspector({
           </>
         ) : null}
 
-        {/* Decision details: BASED_ON facts */}
+        {/* Code Decision details */}
         {selectedNode.kind === 'Decision' ? (
           <>
             <div className="rule-row flex flex-col gap-2 p-inset">
-              <span className="type-label-sm text-text-3">Decision summary</span>
-              <p className="type-body-sm text-text-1">
-                {selectedNode.properties.summary ?? selectedNode.label}
-              </p>
+              <span className="type-label-sm text-text-3">Code decision</span>
+              <p className="type-body-sm text-text-1">{headline}</p>
               <span className="type-code-sm text-text-3">
                 {formatUtcTimestamp(selectedNode.properties.at ?? selectedNode.at)}
               </span>
@@ -348,27 +579,27 @@ export function Inspector({
               <div className="rule-row">
                 <div className="px-inset py-2">
                   <span className="type-label-sm text-text-3">
-                    Based on facts ({directBasedOnFacts.length})
+                    Based on memories ({directBasedOnFacts.length})
                   </span>
                 </div>
                 <ItemGroup variant="plain">
                   {directBasedOnFacts.map((fact) => {
-                    const st = statusToSodium(fact.status);
+                    const st = statusBadge(fact.status, fact.kind);
                     return (
                       <Item key={fact.id} size="sm">
                         <ItemContent>
                           <ItemTitle>
                             <ItemLink
-                              href={`#node-${fact.id}`}
+                              href={`#item-${fact.id}`}
                               onClick={(e) => {
                                 e.preventDefault();
                                 onSelectNode(fact.id);
                               }}
                             >
-                              {fact.properties.slot ?? fact.label}
+                              {formatNodeHeadline(fact)}
                             </ItemLink>
                           </ItemTitle>
-                          <ItemDescription>{fact.properties.text ?? fact.label}</ItemDescription>
+                          <ItemDescription>{fact.properties.slot ?? null}</ItemDescription>
                         </ItemContent>
                         <ItemMeta>
                           <Tag size="sm" variant={tagVariantForStatus(fact.status)}>
@@ -384,34 +615,81 @@ export function Inspector({
           </>
         ) : null}
 
-        {/* Episode / Entity / Review properties */}
-        {selectedNode.kind !== 'Fact' && selectedNode.kind !== 'Decision' ? (
+        {/* Component (Entity) memories list */}
+        {selectedNode.kind === 'Entity' ? (
+          <div className="rule-row">
+            <div className="px-inset py-2">
+              <span className="type-label-sm text-text-3">
+                Component memories ({entityMemories.length})
+              </span>
+            </div>
+            {entityMemories.length > 0 ? (
+              <ItemGroup variant="plain">
+                {entityMemories.map((fact) => {
+                  const st = statusBadge(fact.status, fact.kind);
+                  return (
+                    <Item key={fact.id} size="sm">
+                      <ItemContent>
+                        <ItemTitle>
+                          <ItemLink
+                            href={`#item-${fact.id}`}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              onSelectNode(fact.id);
+                            }}
+                          >
+                            {formatNodeHeadline(fact)}
+                          </ItemLink>
+                        </ItemTitle>
+                        <ItemDescription>{fact.properties.slot ?? null}</ItemDescription>
+                      </ItemContent>
+                      <ItemMeta>
+                        <Tag size="sm" variant={tagVariantForStatus(fact.status)}>
+                          {st.label}
+                        </Tag>
+                      </ItemMeta>
+                    </Item>
+                  );
+                })}
+              </ItemGroup>
+            ) : (
+              <p className="px-inset pb-3 type-caption text-text-3">
+                No memories attached to this component at this point in time.
+              </p>
+            )}
+          </div>
+        ) : null}
+
+        {/* Source (Episode) / Quarantine Review properties */}
+        {selectedNode.kind === 'Episode' || selectedNode.kind === 'Review' ? (
           <div className="rule-row px-inset py-2">
             <DataList variant="plain" orientation="vertical">
-              {Object.entries(selectedNode.properties).map(([key, value]) => (
-                <DataListItem key={key}>
-                  <DataListLabel>{key}</DataListLabel>
-                  <DataListValue prose={key === 'text' || key === 'reason' || key === 'summary'}>
-                    {key === 'at' && value ? formatUtcTimestamp(value) : value}
-                  </DataListValue>
-                </DataListItem>
-              ))}
+              {Object.entries(selectedNode.properties)
+                .filter(([, value]) => value !== null && value !== '')
+                .map(([key, value]) => (
+                  <DataListItem key={key}>
+                    <DataListLabel>{formatPropertyLabel(key)}</DataListLabel>
+                    <DataListValue prose={key === 'text' || key === 'reason' || key === 'summary'}>
+                      {key === 'at' && value ? formatUtcTimestamp(value) : value}
+                    </DataListValue>
+                  </DataListItem>
+                ))}
             </DataList>
           </div>
         ) : null}
 
-        {/* Root-cause Episode from trace */}
+        {/* Root Source from trace */}
         {trace?.root_episode ? (
           <div className="rule-row flex flex-col gap-2 p-inset">
             <div className="flex items-center justify-between gap-2">
-              <span className="type-label-sm text-text-3">Root source episode</span>
+              <span className="type-label-sm text-text-3">Learned from source</span>
               {selectedNode.id !== trace.root_episode.id ? (
                 <Button
                   variant="ghost"
                   size="sm"
                   onClick={() => onSelectNode(trace.root_episode!.id)}
                 >
-                  Inspect episode
+                  Inspect source
                 </Button>
               ) : null}
             </div>
@@ -432,24 +710,24 @@ export function Inspector({
           </div>
         ) : null}
 
-        {/* Forward blast radius */}
+        {/* Forward impact and provenance */}
         {trace && (trace.facts.length > 0 || trace.decisions.length > 0) ? (
           <div className="rule-row flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2 px-inset pt-3">
-              <span className="type-label-sm text-text-3">Blast radius</span>
+              <span className="type-label-sm text-text-3">Impact and provenance</span>
               <span className="type-code-sm text-text-2">
-                {trace.facts.length} facts / {trace.decisions.length} decisions
+                {trace.facts.length} memories / {trace.decisions.length} decisions
               </span>
             </div>
             <ItemGroup variant="plain">
               {trace.decisions.map((dec) => {
-                const st = statusToSodium(dec.status);
+                const st = statusBadge(dec.status, 'Decision');
                 return (
                   <Item key={dec.id} size="sm" selected={dec.id === selectedNode.id}>
                     <ItemContent>
                       <ItemTitle>
                         <ItemLink
-                          href={`#node-${dec.id}`}
+                          href={`#item-${dec.id}`}
                           onClick={(e) => {
                             e.preventDefault();
                             onSelectNode(dec.id);
@@ -458,7 +736,7 @@ export function Inspector({
                           {dec.summary}
                         </ItemLink>
                       </ItemTitle>
-                      <ItemDescription>Decision / {formatUtcTimestamp(dec.at)}</ItemDescription>
+                      <ItemDescription>{formatUtcTimestamp(dec.at)}</ItemDescription>
                     </ItemContent>
                     <ItemMeta>
                       <Tag size="sm" variant={tagVariantForStatus(dec.status)}>
@@ -469,22 +747,22 @@ export function Inspector({
                 );
               })}
               {trace.facts.map((fact) => {
-                const st = statusToSodium(fact.status);
+                const st = statusBadge(fact.status, 'Fact');
                 return (
                   <Item key={fact.id} size="sm" selected={fact.id === selectedNode.id}>
                     <ItemContent>
                       <ItemTitle>
                         <ItemLink
-                          href={`#node-${fact.id}`}
+                          href={`#item-${fact.id}`}
                           onClick={(e) => {
                             e.preventDefault();
                             onSelectNode(fact.id);
                           }}
                         >
-                          {fact.slot}
+                          {fact.text}
                         </ItemLink>
                       </ItemTitle>
-                      <ItemDescription>{fact.text}</ItemDescription>
+                      <ItemDescription>{fact.slot}</ItemDescription>
                     </ItemContent>
                     <ItemMeta>
                       <Tag size="sm" variant={tagVariantForStatus(fact.status)}>
@@ -498,7 +776,7 @@ export function Inspector({
           </div>
         ) : traceLoading ? (
           <div className="rule-row p-inset">
-            <p className="type-caption text-text-3">Tracing provenance and blast radius...</p>
+            <p className="type-caption text-text-3">Tracing source and affected decisions...</p>
           </div>
         ) : null}
 
@@ -510,10 +788,11 @@ export function Inspector({
               <Input
                 value={reason}
                 onValueChange={(next) => setReason(next)}
-                placeholder="Explain why this memory source is invalid"
+                placeholder="Explain why this memory source is wrong"
               />
               <FieldDescription>
-                Rejects every fact from the root episode, marks dependent decisions poisoned, and restores prior verified facts.
+                Rejects every memory from this source, flags affected decisions, and restores the
+                previous valid version.
               </FieldDescription>
             </Field>
             <div className="flex items-center justify-end gap-2">

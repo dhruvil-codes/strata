@@ -139,7 +139,9 @@ def test_fastapi_serves_ui_dist_with_spa_fallback(tmp_path: Path) -> None:
         assert client.get("/").status_code == 200
         assert "Strata UI" in client.get("/").text
         assert client.get("/assets/app.js").status_code == 200
-        # Client-side route falls back to index.html, while /api/* still returns 404 JSON.
+        # Client-side routes (/debugger, /trace/...) fall back to index.html, while /api/* returns 404 JSON.
+        assert client.get("/debugger").status_code == 200
+        assert "Strata UI" in client.get("/debugger").text
         assert "Strata UI" in client.get("/trace/dec_123").text
         assert client.get("/api/unknown").status_code == 404
 
@@ -197,7 +199,7 @@ def test_mcp_and_proxy_avoid_storage_locked_when_server_running(tmp_path: Path) 
         q = proxy.quarantine(r2["fact_id"], reason="Outdated blog")
         assert q["restored_facts"] == [r1["fact_id"]]
 
-        # MCP server registers all 5 tools and executes them over the live HTTP proxy.
+        # MCP server registers all 6 tools and executes them over the live HTTP proxy.
         import asyncio
 
         mcp_srv = create_mcp_server(db_path=db, server_url=base_url)
@@ -206,11 +208,29 @@ def test_mcp_and_proxy_avoid_storage_locked_when_server_running(tmp_path: Path) 
         tool_names = {t.name for t in registered_tools}
         assert tool_names == {
             "strata_remember",
+            "strata_remember_batch",
             "strata_recall",
             "strata_record_decision",
             "strata_trace",
             "strata_quarantine",
         }
+        mcp_batch_res = asyncio.run(
+            mcp_srv.call_tool(
+                "strata_remember_batch",
+                {
+                    "facts": [
+                        {
+                            "entity": "CheckoutAPI",
+                            "slot": "checkoutapi/timeout",
+                            "text": "Timeout is 10s",
+                        }
+                    ],
+                    "tool": "Read",
+                    "source": "docs/checkout.md",
+                },
+            )
+        )
+        assert mcp_batch_res is not None
         mcp_recall_res = asyncio.run(
             mcp_srv.call_tool("strata_recall", {"entity": "PaymentService"})
         )
@@ -229,34 +249,41 @@ def test_mcp_and_proxy_avoid_storage_locked_when_server_running(tmp_path: Path) 
 
 def test_cli_install_zero_flag_and_idempotency(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     runner = CliRunner()
-    monkeypatch.chdir(tmp_path)
+    fake_home = tmp_path / "_home"
+    fake_home.mkdir()
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    monkeypatch.chdir(proj)
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+    monkeypatch.setenv("PATH", "")
 
     # Pre-seed an existing .mcp.json with another server and a CLAUDE.md.
-    (tmp_path / ".mcp.json").write_text(
+    (proj / ".mcp.json").write_text(
         json.dumps({"mcpServers": {"other": {"command": "other-mcp", "args": []}}}),
         encoding="utf-8",
     )
-    (tmp_path / "CLAUDE.md").write_text("# Existing instructions\n", encoding="utf-8")
+    (proj / "CLAUDE.md").write_text("# Existing instructions\n", encoding="utf-8")
 
     res1 = runner.invoke(cli_app, ["install"])
     assert res1.exit_code == 0, res1.output
-    assert (tmp_path / "strata.rl").exists()
-    assert (tmp_path / "SKILL.md").exists()
-    assert (tmp_path / ".cursor" / "mcp.json").exists()
+    assert (proj / "strata.rl").exists()
+    assert (proj / "SKILL.md").exists()
+    assert (proj / ".cursor" / "mcp.json").exists()
 
     # Existing server in .mcp.json must be preserved alongside strata.
-    mcp_cfg = json.loads((tmp_path / ".mcp.json").read_text(encoding="utf-8"))
+    mcp_cfg = json.loads((proj / ".mcp.json").read_text(encoding="utf-8"))
     assert "other" in mcp_cfg["mcpServers"]
     assert mcp_cfg["mcpServers"]["strata"] == {"command": "strata", "args": ["mcp"]}
 
-    claude_text_1 = (tmp_path / "CLAUDE.md").read_text(encoding="utf-8")
+    claude_text_1 = (proj / "CLAUDE.md").read_text(encoding="utf-8")
     assert "<!-- strata:begin -->" in claude_text_1
     assert "# Existing instructions" in claude_text_1
 
     # Running install a second time must be idempotent (no duplicated sentinel blocks).
     res2 = runner.invoke(cli_app, ["install"])
     assert res2.exit_code == 0, res2.output
-    claude_text_2 = (tmp_path / "CLAUDE.md").read_text(encoding="utf-8")
+    claude_text_2 = (proj / "CLAUDE.md").read_text(encoding="utf-8")
     assert claude_text_2.count("<!-- strata:begin -->") == 1
     assert claude_text_2 == claude_text_1
 
@@ -573,3 +600,239 @@ def test_open_store_loopback_guard_and_remote_override(
         assert allowed.status_code == 200
         assert allowed.json()["switched"] is True
         assert allowed.json()["db_path"] == str(store_b.resolve())
+
+def test_api_batch_endpoint_and_rollback(tmp_path: Path) -> None:
+    db = tmp_path / "batch_api.rl"
+    app = create_app(db_path=db)
+
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/batch",
+            json={
+                "session": "codebase-scan",
+                "tool": "Read",
+                "source": "src/auth.py",
+                "kind": "file_read",
+                "facts": [
+                    {
+                        "entity": "Auth",
+                        "slot": "auth/hash",
+                        "text": "Uses bcrypt",
+                        "ref": "old_hash",
+                    },
+                    {
+                        "entity": "Auth",
+                        "slot": "auth/hash",
+                        "text": "Uses argon2id",
+                        "ref": "new_hash",
+                    },
+                    {
+                        "entity": "Auth",
+                        "slot": "auth/ttl",
+                        "text": "Access tokens expire in 15m",
+                    },
+                ],
+                "decisions": [
+                    {
+                        "summary": "Enforce argon2id hashing",
+                        "fact_refs": ["new_hash"],
+                        "fact_slots": ["auth/ttl"],
+                    }
+                ],
+            },
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["counts"]["facts_created"] == 3
+        assert body["counts"]["episodes_created"] == 1
+        assert body["counts"]["decisions_created"] == 1
+        assert body["counts"]["superseded"] == 1
+
+        # Failing batch (missing fact_ref) returns 404 and leaves store unchanged.
+        bad_ref = client.post(
+            "/api/batch",
+            json={
+                "facts": [
+                    {"entity": "Ghost", "slot": "ghost/x", "text": "Should roll back"},
+                ],
+                "decisions": [
+                    {"summary": "Bad ref", "fact_refs": ["does_not_exist"]},
+                ],
+            },
+        )
+        assert bad_ref.status_code == 404
+        assert client.get("/api/recall", params={"entity": "Ghost"}).json()["count"] == 0
+
+        # Invalid timestamp returns 422.
+        bad_ts = client.post(
+            "/api/batch",
+            json={
+                "facts": [
+                    {
+                        "entity": "Ghost",
+                        "slot": "ghost/ts",
+                        "text": "Bad ts",
+                        "recorded_at": "not-a-date",
+                    }
+                ]
+            },
+        )
+        assert bad_ts.status_code == 422
+
+
+def test_cli_batch_file_stdin_proxy_and_status(tmp_path: Path) -> None:
+    runner = CliRunner()
+    db = tmp_path / "cli_batch.rl"
+
+    # 1. File input (object payload)
+    batch_file = tmp_path / "batch.json"
+    batch_file.write_text(
+        json.dumps(
+            {
+                "tool": "Read",
+                "source": "docs/arch.md",
+                "facts": [
+                    {"entity": "Payments", "slot": "payments/provider", "text": "Stripe v3", "ref": "p1"},
+                    {"entity": "Payments", "slot": "payments/webhook", "text": "HMAC SHA-256 verified"},
+                ],
+                "decisions": [
+                    {"summary": "Verify Stripe webhook signatures", "fact_refs": ["p1"]},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    res_file = runner.invoke(cli_app, ["batch", "--db", str(db), "--file", str(batch_file)])
+    assert res_file.exit_code == 0, res_file.output
+    file_data = json.loads(res_file.output)
+    assert file_data["counts"]["facts_created"] == 2
+    assert file_data["counts"]["decisions_created"] == 1
+
+    # 2. Stdin input (bare JSON array) + --pretty rendering
+    stdin_payload = json.dumps(
+        [
+            {"entity": "Search", "slot": "search/engine", "text": "Meilisearch local index"},
+        ]
+    )
+    res_stdin = runner.invoke(
+        cli_app,
+        ["batch", "--db", str(db), "--pretty"],
+        input=stdin_payload,
+    )
+    assert res_stdin.exit_code == 0, res_stdin.output
+    assert "Saved" in res_stdin.output
+    assert "1" in res_stdin.output
+
+    # 3. `strata status` JSON and --pretty
+    st_json = runner.invoke(cli_app, ["status", "--db", str(db)])
+    assert st_json.exit_code == 0, st_json.output
+    st_data = json.loads(st_json.output)
+    assert st_data["mode"] == "direct"
+    assert st_data["counts"]["facts_active"] == 3
+    assert st_data["counts"]["decisions_ok"] == 1
+
+    st_pretty = runner.invoke(cli_app, ["status", "--db", str(db), "--pretty"])
+    assert st_pretty.exit_code == 0, st_pretty.output
+    assert "Current Memories" in st_pretty.output
+    assert "Code Decisions" in st_pretty.output
+
+    # 4. `strata recall --pretty` and `strata trace --pretty`
+    rec_pretty = runner.invoke(cli_app, ["recall", "--db", str(db), "--pretty"])
+    assert rec_pretty.exit_code == 0, rec_pretty.output
+    assert "Payments" in rec_pretty.output
+    assert "Stripe v3" in rec_pretty.output
+
+    dec_id = file_data["decisions"][0]["decision_id"]
+    tr_pretty = runner.invoke(cli_app, ["trace", dec_id, "--db", str(db), "--pretty"])
+    assert tr_pretty.exit_code == 0, tr_pretty.output
+    assert "docs/arch.md" in tr_pretty.output
+
+    # 5. `strata batch` proxies cleanly while live server holds Relate lock
+    port = _free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    fastapi_app = create_app(db_path=db)
+    config = uvicorn.Config(fastapi_app, host="127.0.0.1", port=port, log_level="error")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.time() + 5.0
+        while time.time() < deadline:
+            try:
+                if httpx.get(f"{base_url}/api/health", timeout=0.5).status_code == 200:
+                    break
+            except Exception:
+                time.sleep(0.05)
+
+        proxied = runner.invoke(
+            cli_app,
+            ["batch", "--db", str(db), "--url", base_url],
+            input=json.dumps([{"entity": "ProxyTest", "slot": "proxy/ok", "text": "Works while locked"}]),
+        )
+        assert proxied.exit_code == 0, proxied.output
+        assert json.loads(proxied.output)["counts"]["facts_created"] == 1
+
+        st_server = runner.invoke(cli_app, ["status", "--db", str(db), "--url", base_url])
+        assert st_server.exit_code == 0, st_server.output
+        assert json.loads(st_server.output)["mode"] == "server"
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5.0)
+
+
+def test_cli_install_global_mcp_merge_and_local_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = CliRunner()
+    project_dir = tmp_path / "proj"
+    project_dir.mkdir()
+    fake_home = tmp_path / "home"
+    (fake_home / ".claude").mkdir(parents=True)
+    (fake_home / ".cursor").mkdir(parents=True)
+    (fake_home / ".gemini" / "antigravity").mkdir(parents=True)
+
+    # Pre-seed ~/.claude.json with unrelated user keys + another MCP server.
+    claude_json = fake_home / ".claude.json"
+    claude_json.write_text(
+        json.dumps(
+            {
+                "theme": "dark",
+                "mcpServers": {"existing": {"command": "existing-srv", "args": []}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.chdir(project_dir)
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+    monkeypatch.setenv("PATH", "")
+
+    # 1. --local-only must NOT touch any global $HOME configs.
+    res_local = runner.invoke(cli_app, ["install", "--local-only"])
+    assert res_local.exit_code == 0, res_local.output
+    assert "strata" not in json.loads(claude_json.read_text(encoding="utf-8"))["mcpServers"]
+    assert not (fake_home / ".cursor" / "mcp.json").exists()
+    assert not (fake_home / ".gemini" / "antigravity" / "mcp_config.json").exists()
+
+    # 2. Default install merges into all 3 existing global config parents and preserves unrelated keys.
+    res_global = runner.invoke(cli_app, ["install"])
+    assert res_global.exit_code == 0, res_global.output
+
+    claude_after = json.loads(claude_json.read_text(encoding="utf-8"))
+    assert claude_after["theme"] == "dark"
+    assert claude_after["mcpServers"]["existing"] == {"command": "existing-srv", "args": []}
+    assert claude_after["mcpServers"]["strata"] == {"command": "strata", "args": ["mcp"]}
+
+    cursor_after = json.loads((fake_home / ".cursor" / "mcp.json").read_text(encoding="utf-8"))
+    assert cursor_after["mcpServers"]["strata"] == {"command": "strata", "args": ["mcp"]}
+
+    ag_after = json.loads(
+        (fake_home / ".gemini" / "antigravity" / "mcp_config.json").read_text(encoding="utf-8")
+    )
+    assert ag_after["mcpServers"]["strata"] == {"command": "strata", "args": ["mcp"]}
+
+    # 3. Second run is completely idempotent and prints concise "All configs already up to date."
+    res_again = runner.invoke(cli_app, ["install"])
+    assert res_again.exit_code == 0, res_again.output
+    assert "All configs already up to date." in res_again.output

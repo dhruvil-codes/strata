@@ -5,14 +5,18 @@ import { Close, ExpandAll, Icon, Renew } from '@/components/sodium/icon';
 import { Button } from '@/components/sodium/ui/button';
 import { Empty, EmptyDescription, EmptyHeader, EmptyIcon, EmptyTitle } from '@/components/sodium/ui/empty-state';
 import { Frame, FrameActions, FrameBody, FrameHeader, FrameTitle, FrameValue } from '@/components/sodium/ui/frame';
+import { Tag } from '@/components/sodium/ui/tag';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/sodium/ui/tooltip';
 import { readGraphTokens, resolveNodeVisual, type GraphPalette } from '@/lib/graph-tokens';
+import { edgeLabel, formatNodeHeadline, kindLabel } from '@/lib/labels';
 
 interface GraphViewProps {
   nodes: GraphNode[];
   edges: GraphEdge[];
   selectedNodeId: string | null;
   trace: TraceResponse | null;
+  searchMatchedIds: Set<string> | null;
+  storeKey: string;
   theme: 'dark' | 'light';
   loading: boolean;
   onSelectNode: (nodeId: string) => void;
@@ -22,6 +26,28 @@ interface GraphViewProps {
 
 type CanvasNode = NodeObject<GraphNode>;
 type CanvasLink = LinkObject<GraphNode, GraphEdge>;
+
+interface ForceNodeLike {
+  x?: number;
+  y?: number;
+  vx?: number;
+  vy?: number;
+}
+
+function createGravityForce(strength = 0.1) {
+  let forceNodes: ForceNodeLike[] = [];
+  const force = (alpha: number) => {
+    const k = strength * alpha;
+    for (const node of forceNodes) {
+      node.vx = (node.vx ?? 0) - (node.x ?? 0) * k;
+      node.vy = (node.vy ?? 0) - (node.y ?? 0) * k;
+    }
+  };
+  force.initialize = (nextNodes: ForceNodeLike[]) => {
+    forceNodes = nextNodes;
+  };
+  return force;
+}
 
 function getEndpointId(endpoint: string | number | CanvasNode | undefined): string {
   if (typeof endpoint === 'string') return endpoint;
@@ -101,6 +127,8 @@ export function GraphView({
   edges,
   selectedNodeId,
   trace,
+  searchMatchedIds,
+  storeKey,
   theme,
   loading,
   onSelectNode,
@@ -111,6 +139,7 @@ export function GraphView({
   const fgRef = useRef<ForceGraphMethods<CanvasNode, CanvasLink> | undefined>(undefined);
   const [size, setSize] = useState({ width: 640, height: 520 });
   const [palette, setPalette] = useState<GraphPalette | null>(null);
+  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -123,10 +152,23 @@ export function GraphView({
     return () => cancelAnimationFrame(frameId);
   }, [theme]);
 
+  const handleZoomToFit = useCallback(() => {
+    const fg = fgRef.current;
+    if (!fg) return;
+    fg.zoomToFit(300, 52);
+    window.setTimeout(() => {
+      const currentZoom = fg.zoom();
+      if (typeof currentZoom === 'number' && currentZoom > 1.6) {
+        fg.zoom(1.6, 160);
+      }
+    }, 320);
+  }, []);
+
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
+    let resizeTimer: number | null = null;
     const measure = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
@@ -134,14 +176,21 @@ export function GraphView({
           width: Math.floor(rect.width),
           height: Math.max(420, Math.floor(rect.height)),
         });
+        if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+        resizeTimer = window.setTimeout(() => {
+          handleZoomToFit();
+        }, 220);
       }
     };
 
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
+    return () => {
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      observer.disconnect();
+    };
+  }, [handleZoomToFit]);
 
   const graphData = useMemo(() => {
     const nodeIds = new Set(nodes.map((n) => n.id));
@@ -153,11 +202,24 @@ export function GraphView({
     };
   }, [nodes, edges]);
 
+  const hasTrace = Boolean(trace && trace.highlighted_node_ids.length > 0);
+  const hasSearchHighlight = !hasTrace && searchMatchedIds !== null;
+
   const highlightedNodes = useMemo(() => {
-    const set = new Set<string>(trace?.highlighted_node_ids ?? []);
+    if (hasTrace) {
+      const set = new Set<string>(trace?.highlighted_node_ids ?? []);
+      if (selectedNodeId) set.add(selectedNodeId);
+      return set;
+    }
+    if (searchMatchedIds !== null) {
+      const set = new Set<string>(searchMatchedIds);
+      if (selectedNodeId) set.add(selectedNodeId);
+      return set;
+    }
+    const set = new Set<string>();
     if (selectedNodeId) set.add(selectedNodeId);
     return set;
-  }, [trace, selectedNodeId]);
+  }, [hasTrace, trace, searchMatchedIds, selectedNodeId]);
 
   const highlightedEdges = useMemo(() => {
     const set = new Set<string>();
@@ -167,19 +229,10 @@ export function GraphView({
     return set;
   }, [trace]);
 
-  const hasTrace = Boolean(trace && trace.highlighted_node_ids.length > 0);
-
-  const handleZoomToFit = useCallback(() => {
-    const fg = fgRef.current;
-    if (!fg) return;
-    fg.zoomToFit(280, 72);
-    window.setTimeout(() => {
-      const currentZoom = fg.zoom();
-      if (typeof currentZoom === 'number' && currentZoom > 1.75) {
-        fg.zoom(1.75, 160);
-      }
-    }, 300);
-  }, []);
+  const nodeSignature = useMemo(
+    () => `${storeKey}:${nodes.map((n) => n.id).join(',')}`,
+    [storeKey, nodes],
+  );
 
   useEffect(() => {
     const fg = fgRef.current;
@@ -187,19 +240,30 @@ export function GraphView({
 
     const chargeForce = fg.d3Force('charge') as { strength?: (n: number) => void } | undefined;
     if (chargeForce?.strength) {
-      chargeForce.strength(-340);
+      chargeForce.strength(-165);
     }
     const linkForce = fg.d3Force('link') as { distance?: (n: number) => void } | undefined;
     if (linkForce?.distance) {
-      linkForce.distance(96);
+      linkForce.distance(62);
     }
+    fg.d3Force('strataGravity', createGravityForce(0.065) as never);
     fg.d3ReheatSimulation();
 
     const timer = window.setTimeout(() => {
       handleZoomToFit();
-    }, 450);
+    }, 360);
     return () => window.clearTimeout(timer);
-  }, [nodes.length, handleZoomToFit]);
+  }, [nodeSignature, nodes.length, handleZoomToFit]);
+
+  useEffect(() => {
+    if (!selectedNodeId) return;
+    const fg = fgRef.current;
+    if (!fg) return;
+    const target = graphData.nodes.find((n) => n.id === selectedNodeId) as CanvasNode | undefined;
+    if (target && typeof target.x === 'number' && typeof target.y === 'number') {
+      fg.centerAt(target.x, target.y, 280);
+    }
+  }, [selectedNodeId, graphData.nodes]);
 
   const paintNode = useCallback(
     (nodeObj: CanvasNode, ctx: CanvasRenderingContext2D, globalScale: number) => {
@@ -209,57 +273,78 @@ export function GraphView({
       const visual = resolveNodeVisual(nodeObj, palette);
       const isSelected = nodeObj.id === selectedNodeId;
       const isHighlighted = highlightedNodes.has(nodeObj.id);
-      const dimmed = hasTrace && !isHighlighted;
+      const dimmed = (hasTrace || hasSearchHighlight) && !isHighlighted;
       const scale = Math.max(globalScale, 0.65);
       const baseSize = (isSelected ? 8.5 : nodeObj.kind === 'Entity' ? 8 : 7) / scale;
 
       ctx.save();
       if (dimmed) {
-        ctx.globalAlpha = 0.25;
+        ctx.globalAlpha = 0.22;
       }
 
       if (isSelected || isHighlighted) {
         const pad = (isSelected ? 5 : 3.5) / scale;
         ctx.fillStyle = palette.selected;
-        ctx.fillRect(x - baseSize - pad, y - baseSize - pad, (baseSize + pad) * 2, (baseSize + pad) * 2);
+        ctx.fillRect(
+          x - baseSize - pad,
+          y - baseSize - pad,
+          (baseSize + pad) * 2,
+          (baseSize + pad) * 2,
+        );
         ctx.strokeStyle = isSelected ? palette.accentEdge : palette.lineControl;
         ctx.lineWidth = (isSelected ? 1.5 : 1) / scale;
-        ctx.strokeRect(x - baseSize - pad, y - baseSize - pad, (baseSize + pad) * 2, (baseSize + pad) * 2);
+        ctx.strokeRect(
+          x - baseSize - pad,
+          y - baseSize - pad,
+          (baseSize + pad) * 2,
+          (baseSize + pad) * 2,
+        );
       }
 
       drawNodeShape(ctx, visual.shape, x, y, baseSize, visual.fill, visual.stroke, scale);
 
-      const fontSize = 11 / scale;
-      const subFontSize = 9 / scale;
-      ctx.font = `400 ${fontSize}px ${palette.fontMono}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
+      const isHovered = nodeObj.id === hoveredNodeId;
+      const showLabel =
+        nodes.length <= 24 ||
+        globalScale >= 1.15 ||
+        isSelected ||
+        isHighlighted ||
+        isHovered ||
+        nodeObj.kind === 'Entity' ||
+        nodeObj.kind === 'Decision';
 
-      const kindTag = nodeObj.kind.toUpperCase();
-      const shortText = truncateLabel(nodeObj.label, 24);
-      const subText = nodeObj.status ? `${kindTag} / ${nodeObj.status.toUpperCase()}` : kindTag;
-      const textY = y + baseSize + 5 / scale;
+      if (showLabel) {
+        const fontSize = 11 / scale;
+        const subFontSize = 9 / scale;
+        ctx.font = `400 ${fontSize}px ${palette.fontMono}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
 
-      const primaryWidth = ctx.measureText(shortText).width;
-      ctx.font = `400 ${subFontSize}px ${palette.fontMono}`;
-      const subWidth = ctx.measureText(subText).width;
-      const boxW = Math.max(primaryWidth, subWidth) + 8 / scale;
-      const boxH = fontSize + subFontSize + 6 / scale;
+        const shortText = truncateLabel(formatNodeHeadline(nodeObj), 26);
+        const subText = kindLabel(nodeObj.kind, nodeObj.status).toUpperCase();
+        const textY = y + baseSize + 5 / scale;
 
-      ctx.fillStyle = palette.page;
-      ctx.fillRect(x - boxW / 2, textY - 2 / scale, boxW, boxH);
+        const primaryWidth = ctx.measureText(shortText).width;
+        ctx.font = `400 ${subFontSize}px ${palette.fontMono}`;
+        const subWidth = ctx.measureText(subText).width;
+        const boxW = Math.max(primaryWidth, subWidth) + 8 / scale;
+        const boxH = fontSize + subFontSize + 6 / scale;
 
-      ctx.font = `400 ${fontSize}px ${palette.fontMono}`;
-      ctx.fillStyle = visual.textColor;
-      ctx.fillText(shortText, x, textY);
+        ctx.fillStyle = palette.page;
+        ctx.fillRect(x - boxW / 2, textY - 2 / scale, boxW, boxH);
 
-      ctx.font = `400 ${subFontSize}px ${palette.fontMono}`;
-      ctx.fillStyle = palette.text3;
-      ctx.fillText(subText, x, textY + fontSize + 2 / scale);
+        ctx.font = `400 ${fontSize}px ${palette.fontMono}`;
+        ctx.fillStyle = visual.textColor;
+        ctx.fillText(shortText, x, textY);
+
+        ctx.font = `400 ${subFontSize}px ${palette.fontMono}`;
+        ctx.fillStyle = palette.text3;
+        ctx.fillText(subText, x, textY + fontSize + 2 / scale);
+      }
 
       ctx.restore();
     },
-    [palette, selectedNodeId, highlightedNodes, hasTrace],
+    [palette, selectedNodeId, hoveredNodeId, highlightedNodes, hasTrace, hasSearchHighlight, nodes.length],
   );
 
   const paintNodePointerArea = useCallback(
@@ -288,7 +373,9 @@ export function GraphView({
       const edgeKey = `${srcId}->${tgtId}:${edgeType}`;
       const isHighlighted = highlightedEdges.has(edgeKey);
       const touchesSelected = srcId === selectedNodeId || tgtId === selectedNodeId;
-      const dimmed = hasTrace && !isHighlighted;
+      const matchesSearch =
+        hasSearchHighlight && (highlightedNodes.has(srcId) || highlightedNodes.has(tgtId));
+      const dimmed = (hasTrace && !isHighlighted) || (hasSearchHighlight && !matchesSearch);
 
       let stroke = palette.lineControl;
       if (edgeType === 'REJECTS') stroke = palette.fail;
@@ -296,7 +383,7 @@ export function GraphView({
       else if (isHighlighted || touchesSelected) stroke = palette.accentEdge;
 
       ctx.save();
-      ctx.globalAlpha = dimmed ? 0.16 : isHighlighted || touchesSelected ? 1 : 0.7;
+      ctx.globalAlpha = dimmed ? 0.14 : isHighlighted || touchesSelected ? 1 : 0.7;
       ctx.strokeStyle = stroke;
       ctx.lineWidth = (isHighlighted || touchesSelected ? 1.6 : 1) / scale;
 
@@ -310,7 +397,6 @@ export function GraphView({
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Directional arrowhead near target node
       const angle = Math.atan2(tgt.y - src.y, tgt.x - src.x);
       const arrowDist = 13 / scale;
       const tipX = tgt.x - Math.cos(angle) * arrowDist;
@@ -320,8 +406,14 @@ export function GraphView({
       ctx.fillStyle = stroke;
       ctx.beginPath();
       ctx.moveTo(tipX, tipY);
-      ctx.lineTo(tipX - arrowLen * Math.cos(angle - Math.PI / 6), tipY - arrowLen * Math.sin(angle - Math.PI / 6));
-      ctx.lineTo(tipX - arrowLen * Math.cos(angle + Math.PI / 6), tipY - arrowLen * Math.sin(angle + Math.PI / 6));
+      ctx.lineTo(
+        tipX - arrowLen * Math.cos(angle - Math.PI / 6),
+        tipY - arrowLen * Math.sin(angle - Math.PI / 6),
+      );
+      ctx.lineTo(
+        tipX - arrowLen * Math.cos(angle + Math.PI / 6),
+        tipY - arrowLen * Math.sin(angle + Math.PI / 6),
+      );
       ctx.closePath();
       ctx.fill();
 
@@ -329,19 +421,25 @@ export function GraphView({
         const midX = (src.x + tgt.x) / 2;
         const midY = (src.y + tgt.y) / 2;
         const labelSize = 9 / scale;
+        const text = edgeLabel(edgeType);
         ctx.font = `400 ${labelSize}px ${palette.fontMono}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        const w = ctx.measureText(edgeType).width;
+        const w = ctx.measureText(text).width;
         ctx.fillStyle = palette.page;
-        ctx.fillRect(midX - w / 2 - 3 / scale, midY - labelSize / 2 - 1 / scale, w + 6 / scale, labelSize + 2 / scale);
+        ctx.fillRect(
+          midX - w / 2 - 3 / scale,
+          midY - labelSize / 2 - 1 / scale,
+          w + 6 / scale,
+          labelSize + 2 / scale,
+        );
         ctx.fillStyle = isHighlighted ? palette.text1 : palette.text3;
-        ctx.fillText(edgeType, midX, midY);
+        ctx.fillText(text, midX, midY);
       }
 
       ctx.restore();
     },
-    [palette, highlightedEdges, selectedNodeId, hasTrace],
+    [palette, highlightedEdges, highlightedNodes, selectedNodeId, hasTrace, hasSearchHighlight],
   );
 
   return (
@@ -349,14 +447,19 @@ export function GraphView({
       <FrameHeader>
         <FrameTitle>Memory graph</FrameTitle>
         <FrameValue meta>
-          {nodes.length} nodes / {edges.length} edges
+          {nodes.length} items / {edges.length} links
         </FrameValue>
         <FrameActions>
+          {hasSearchHighlight && searchMatchedIds ? (
+            <Tag size="sm" variant="ok">
+              {searchMatchedIds.size} matched
+            </Tag>
+          ) : null}
           <TooltipProvider>
             {hasTrace ? (
               <Button variant="secondary" size="sm" onClick={onClearTrace}>
                 <Icon icon={Close} size={14} />
-                Clear trace
+                Clear selection
               </Button>
             ) : null}
             <Tooltip>
@@ -386,9 +489,10 @@ export function GraphView({
               <Empty variant="plain" reason="empty">
                 <EmptyIcon />
                 <EmptyHeader>
-                  <EmptyTitle>No graph nodes at this point in time</EmptyTitle>
+                  <EmptyTitle>No memories at this point in time</EmptyTitle>
                   <EmptyDescription>
-                    Move the timeline slider forward, switch between Belief and Truth, or record memories from your coding agent.
+                    Move the timeline slider forward, switch between Agent&apos;s View and Verified
+                    Truth, or record memories from your coding agent.
                   </EmptyDescription>
                 </EmptyHeader>
               </Empty>
@@ -406,7 +510,12 @@ export function GraphView({
               linkCanvasObject={paintLink}
               linkCanvasObjectMode={() => 'replace'}
               cooldownTicks={100}
+              d3AlphaDecay={0.04}
               d3VelocityDecay={0.35}
+              onEngineStop={handleZoomToFit}
+              onNodeHover={(nodeObj) => {
+                setHoveredNodeId(nodeObj?.id ? String(nodeObj.id) : null);
+              }}
               onNodeClick={(nodeObj) => {
                 if (nodeObj.id) {
                   onSelectNode(String(nodeObj.id));
@@ -417,14 +526,14 @@ export function GraphView({
         </div>
 
         <div className="rule-row flex flex-wrap items-center gap-x-4 gap-y-1.5 bg-panel px-inset py-2">
-          <LegendItem label="Entity" swatchClass="border border-text-1 bg-panel" />
-          <LegendItem label="Episode" swatchClass="border border-warn bg-warn-tint" />
-          <LegendItem label="Fact active" swatchClass="border border-ok bg-ok" />
-          <LegendItem label="Fact superseded" swatchClass="border border-dashed border-text-3 bg-page" />
-          <LegendItem label="Fact quarantined" swatchClass="border border-fail bg-fail-tint" />
-          <LegendItem label="Decision ok" swatchClass="border border-text-1 bg-accent-fill" />
-          <LegendItem label="Decision poisoned" swatchClass="border border-fail bg-fail" />
-          <LegendItem label="Review" swatchClass="border border-text-1 bg-warn" />
+          <LegendItem label="Component" swatchClass="border border-text-1 bg-panel" />
+          <LegendItem label="Source" swatchClass="border border-warn bg-warn-tint" />
+          <LegendItem label="Current Memory" swatchClass="border border-ok bg-ok" />
+          <LegendItem label="Old Version" swatchClass="border border-dashed border-text-3 bg-page" />
+          <LegendItem label="Rejected" swatchClass="border border-fail bg-fail-tint" />
+          <LegendItem label="Code Decision" swatchClass="border border-text-1 bg-accent-fill" />
+          <LegendItem label="Affected Decision" swatchClass="border border-fail bg-fail" />
+          <LegendItem label="Quarantine Review" swatchClass="border border-text-1 bg-warn" />
         </div>
       </FrameBody>
     </Frame>
