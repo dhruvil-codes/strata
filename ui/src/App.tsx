@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   fetchGraph,
   fetchHealth,
+  fetchRecall,
   fetchTrace,
   formatStoreLabel,
   postQuarantine,
@@ -18,18 +19,24 @@ import { Inspector } from '@/components/Inspector';
 import { Overview } from '@/components/Overview';
 import { StoreSwitcherDialog } from '@/components/StoreSwitcherDialog';
 import { TimeSlider } from '@/components/TimeSlider';
-import { DataBase, Icon, Moon, Pause, Play, Renew, Sun, Terminal } from '@/components/sodium/icon';
+import { Close, DataBase, Icon, Moon, Pause, Play, Renew, Search, Sun, Terminal } from '@/components/sodium/icon';
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/sodium/ui/alert';
 import { Button } from '@/components/sodium/ui/button';
+import { Field, FieldLabel } from '@/components/sodium/ui/field';
+import { Input } from '@/components/sodium/ui/input';
 import { SegmentedControl, SegmentedControlItem } from '@/components/sodium/ui/segmented-control';
 import { StatusStrip, StatusStripCell, StatusStripLabel, StatusStripValue } from '@/components/sodium/ui/status-strip';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/sodium/ui/tooltip';
+import { formatNodeHeadline } from '@/lib/labels';
 import { SodiumPortalProvider } from '@/lib/sodium/portal';
 
 type WorkspaceView = 'overview' | 'debugger';
 
-function readHashView(): WorkspaceView {
-  return window.location.hash.toLowerCase() === '#debugger' ? 'debugger' : 'overview';
+function readRouteView(): WorkspaceView {
+  const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
+  if (pathname === '/debugger') return 'debugger';
+  if (window.location.hash.toLowerCase() === '#debugger') return 'debugger';
+  return 'overview';
 }
 
 const EMPTY_COUNTS = {
@@ -44,7 +51,7 @@ const EMPTY_COUNTS = {
 };
 
 export default function App() {
-  const [activeView, setActiveView] = useState<WorkspaceView>(() => readHashView());
+  const [activeView, setActiveView] = useState<WorkspaceView>(() => readRouteView());
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [mode, setMode] = useState<GraphMode>('belief');
   const [at, setAt] = useState<string | null>(null);
@@ -57,6 +64,10 @@ export default function App() {
   const [trace, setTrace] = useState<TraceResponse | null>(null);
   const [traceLoading, setTraceLoading] = useState(false);
 
+  const [searchQuery, setSearchQuery] = useState('');
+  const [recallMatchedIds, setRecallMatchedIds] = useState<Set<string> | null>(null);
+  const [searchLoading, setSearchLoading] = useState(false);
+
   const [quarantinePending, setQuarantinePending] = useState(false);
   const [quarantineError, setQuarantineError] = useState<string | null>(null);
   const [quarantineResult, setQuarantineResult] = useState<QuarantineResponse | null>(null);
@@ -68,18 +79,33 @@ export default function App() {
 
   const handleViewChange = useCallback((nextView: WorkspaceView) => {
     setActiveView(nextView);
-    const targetHash = nextView === 'debugger' ? '#debugger' : '#overview';
-    if (window.location.hash !== targetHash) {
-      window.location.hash = targetHash;
+    const targetPath = nextView === 'debugger' ? '/debugger' : '/';
+    const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
+    if (currentPath !== targetPath || window.location.hash) {
+      window.history.pushState({}, '', targetPath);
     }
   }, []);
 
   useEffect(() => {
-    const onHashChange = () => {
-      setActiveView(readHashView());
+    // Normalize legacy hash routes (#debugger / #overview) to clean paths
+    const hash = window.location.hash.toLowerCase();
+    if (hash === '#debugger') {
+      window.history.replaceState({}, '', '/debugger');
+      setActiveView('debugger');
+    } else if (hash === '#overview') {
+      window.history.replaceState({}, '', '/');
+      setActiveView('overview');
+    }
+
+    const syncRoute = () => {
+      setActiveView(readRouteView());
     };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
   }, []);
 
   const loadGraph = useCallback(
@@ -100,6 +126,7 @@ export default function App() {
   );
 
   useEffect(() => {
+    if (activeView !== 'debugger') return;
     const controller = new AbortController();
     fetchHealth(controller.signal)
       .then((h) => setHealth(h))
@@ -107,13 +134,14 @@ export default function App() {
         // handled through graph fetch banner
       });
     return () => controller.abort();
-  }, [refreshTick]);
+  }, [activeView, refreshTick]);
 
   useEffect(() => {
+    if (activeView !== 'debugger') return;
     const controller = new AbortController();
     void loadGraph(controller.signal);
     return () => controller.abort();
-  }, [loadGraph, refreshTick]);
+  }, [activeView, loadGraph, refreshTick]);
 
   useEffect(() => {
     if (!autoPoll || activeView !== 'debugger') return;
@@ -122,6 +150,60 @@ export default function App() {
     }, 5000);
     return () => window.clearInterval(id);
   }, [autoPoll, activeView]);
+
+  useEffect(() => {
+    if (activeView !== 'debugger') return;
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setRecallMatchedIds(null);
+      setSearchLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setSearchLoading(true);
+    const timer = window.setTimeout(() => {
+      fetchRecall({ q: trimmed, as_of: at ?? undefined }, controller.signal)
+        .then((res) => {
+          const ids = new Set<string>();
+          for (const fact of res.facts) {
+            ids.add(fact.id);
+            if (fact.from_episode?.id) {
+              ids.add(fact.from_episode.id);
+            }
+            for (const entity of fact.about) {
+              ids.add(entity.key);
+            }
+          }
+          setRecallMatchedIds(ids);
+        })
+        .catch((err) => {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          setRecallMatchedIds(new Set());
+        })
+        .finally(() => {
+          setSearchLoading(false);
+        });
+    }, 200);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [activeView, searchQuery, at, refreshTick]);
+
+  const combinedSearchMatchedIds = useMemo(() => {
+    const trimmed = searchQuery.trim().toLowerCase();
+    if (!trimmed) return null;
+    const merged = new Set<string>(recallMatchedIds ?? []);
+    for (const node of graph?.nodes ?? []) {
+      const text = `${formatNodeHeadline(node)} ${node.properties.slot ?? ''}`.toLowerCase();
+      if (text.includes(trimmed)) {
+        merged.add(node.id);
+      }
+    }
+    return merged;
+  }, [searchQuery, recallMatchedIds, graph?.nodes]);
 
   const selectedNode = useMemo(() => {
     if (!selectedNodeId || !graph) return null;
@@ -134,7 +216,11 @@ export default function App() {
       setTraceLoading(false);
       return;
     }
-    if (selectedNode.kind !== 'Decision' && selectedNode.kind !== 'Fact' && selectedNode.kind !== 'Episode') {
+    if (
+      selectedNode.kind !== 'Decision' &&
+      selectedNode.kind !== 'Fact' &&
+      selectedNode.kind !== 'Episode'
+    ) {
       setTrace(null);
       setTraceLoading(false);
       return;
@@ -163,6 +249,13 @@ export default function App() {
     setQuarantineResult(null);
   }, []);
 
+  const handleClearSelection = useCallback(() => {
+    setSelectedNodeId(null);
+    setTrace(null);
+    setQuarantineError(null);
+    setQuarantineResult(null);
+  }, []);
+
   const handleQuarantine = useCallback(async (targetId: string, reason: string) => {
     setQuarantinePending(true);
     setQuarantineError(null);
@@ -185,6 +278,8 @@ export default function App() {
       available_stores: result.available_stores,
     }));
     setAt(null);
+    setSearchQuery('');
+    setRecallMatchedIds(null);
     setSelectedNodeId(null);
     setTrace(null);
     setQuarantineResult(null);
@@ -214,7 +309,7 @@ export default function App() {
             <div className="flex flex-col gap-0.5">
               <h1 className="type-title text-text-1">Strata</h1>
               <p className="type-body-sm text-text-2">
-                Local memory and provenance debugger for coding agents.
+                Local memory explorer for coding agents.
               </p>
             </div>
 
@@ -234,26 +329,26 @@ export default function App() {
               </SegmentedControl>
 
               <TooltipProvider>
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => setStoreSwitcherOpen(true)}
-                      />
-                    }
-                  >
-                    <Icon icon={DataBase} size={14} />
-                    <span className="max-w-36 truncate">{storeChipLabel}</span>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    {health?.db_path ? `Switch store: ${health.db_path}` : 'Switch .rl store'}
-                  </TooltipContent>
-                </Tooltip>
-
                 {activeView === 'debugger' ? (
                   <>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setStoreSwitcherOpen(true)}
+                          />
+                        }
+                      >
+                        <Icon icon={DataBase} size={14} />
+                        <span className="max-w-36 truncate">{storeChipLabel}</span>
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        {health?.db_path ? `Switch store: ${health.db_path}` : 'Switch .rl store'}
+                      </TooltipContent>
+                    </Tooltip>
+
                     <Button
                       variant="secondary"
                       size="sm"
@@ -308,12 +403,7 @@ export default function App() {
           {activeView === 'overview' ? (
             <Overview
               theme={theme}
-              health={health}
-              graph={graph}
-              loading={loading}
-              error={error}
               onOpenDebugger={() => handleViewChange('debugger')}
-              onOpenSwitcher={() => setStoreSwitcherOpen(true)}
               onOpenAgentModal={() => setAgentModalOpen(true)}
             />
           ) : (
@@ -333,12 +423,12 @@ export default function App() {
                 </Alert>
               ) : null}
 
-              {/* Summary status strip */}
-              <StatusStrip label="Memory graph counts">
+              {/* Plain-English summary status strip */}
+              <StatusStrip label="Memory summary">
                 <StatusStripCell
                   render={
                     <a
-                      href="#active-facts"
+                      href="#current-memories"
                       onClick={(e) => {
                         e.preventDefault();
                         selectFirstByFilter((n) => n.kind === 'Fact' && n.status === 'active');
@@ -346,13 +436,13 @@ export default function App() {
                     />
                   }
                 >
-                  <StatusStripLabel>Active facts</StatusStripLabel>
+                  <StatusStripLabel>Current memories</StatusStripLabel>
                   <StatusStripValue className="text-ok-text">{counts.facts_active}</StatusStripValue>
                 </StatusStripCell>
                 <StatusStripCell
                   render={
                     <a
-                      href="#superseded-facts"
+                      href="#old-versions"
                       onClick={(e) => {
                         e.preventDefault();
                         selectFirstByFilter((n) => n.kind === 'Fact' && n.status === 'superseded');
@@ -360,13 +450,13 @@ export default function App() {
                     />
                   }
                 >
-                  <StatusStripLabel>Superseded</StatusStripLabel>
+                  <StatusStripLabel>Old versions</StatusStripLabel>
                   <StatusStripValue>{counts.facts_superseded}</StatusStripValue>
                 </StatusStripCell>
                 <StatusStripCell
                   render={
                     <a
-                      href="#quarantined-facts"
+                      href="#rejected-memories"
                       onClick={(e) => {
                         e.preventDefault();
                         selectFirstByFilter((n) => n.kind === 'Fact' && n.status === 'quarantined');
@@ -374,15 +464,17 @@ export default function App() {
                     />
                   }
                 >
-                  <StatusStripLabel>Quarantined</StatusStripLabel>
-                  <StatusStripValue className={counts.facts_quarantined > 0 ? 'text-fail-text' : undefined}>
+                  <StatusStripLabel>Rejected</StatusStripLabel>
+                  <StatusStripValue
+                    className={counts.facts_quarantined > 0 ? 'text-fail-text' : undefined}
+                  >
                     {counts.facts_quarantined}
                   </StatusStripValue>
                 </StatusStripCell>
                 <StatusStripCell
                   render={
                     <a
-                      href="#decisions-ok"
+                      href="#code-decisions"
                       onClick={(e) => {
                         e.preventDefault();
                         selectFirstByFilter((n) => n.kind === 'Decision' && n.status === 'ok');
@@ -390,14 +482,14 @@ export default function App() {
                     />
                   }
                 >
-                  <StatusStripLabel>Decisions ok</StatusStripLabel>
+                  <StatusStripLabel>Code decisions</StatusStripLabel>
                   <StatusStripValue>{counts.decisions_ok}</StatusStripValue>
                 </StatusStripCell>
                 <StatusStripCell
                   selected={counts.decisions_poisoned > 0}
                   render={
                     <a
-                      href="#poisoned-decisions"
+                      href="#affected-decisions"
                       onClick={(e) => {
                         e.preventDefault();
                         selectFirstByFilter((n) => n.kind === 'Decision' && n.status === 'poisoned');
@@ -405,14 +497,16 @@ export default function App() {
                     />
                   }
                 >
-                  <StatusStripLabel>Poisoned decisions</StatusStripLabel>
-                  <StatusStripValue className={counts.decisions_poisoned > 0 ? 'text-fail-text' : undefined}>
+                  <StatusStripLabel>Affected decisions</StatusStripLabel>
+                  <StatusStripValue
+                    className={counts.decisions_poisoned > 0 ? 'text-fail-text' : undefined}
+                  >
                     {counts.decisions_poisoned}
                   </StatusStripValue>
                 </StatusStripCell>
               </StatusStrip>
 
-              {/* Bitemporal scrubber */}
+              {/* Timeline scrubber */}
               <TimeSlider
                 timeline={graph?.timeline ?? []}
                 at={at}
@@ -420,6 +514,41 @@ export default function App() {
                 onAtChange={setAt}
                 onModeChange={setMode}
               />
+
+              {/* Live Search / Recall bar */}
+              <div className="flex flex-wrap items-center gap-2 border border-line bg-panel px-3 py-2">
+                <div className="min-w-0 flex-1">
+                  <Field>
+                    <FieldLabel className="sr-only">Search memories</FieldLabel>
+                    <Input
+                      value={searchQuery}
+                      onValueChange={(next) => setSearchQuery(next)}
+                      placeholder="Search memories, components, or code decisions..."
+                      leading={<Icon icon={Search} size={14} />}
+                    />
+                  </Field>
+                </div>
+                {searchQuery.trim() ? (
+                  <div className="flex items-center gap-2">
+                    <span className="type-caption text-text-2">
+                      {searchLoading
+                        ? 'Searching...'
+                        : `${combinedSearchMatchedIds?.size ?? 0} matches`}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setRecallMatchedIds(null);
+                      }}
+                    >
+                      <Icon icon={Close} size={14} />
+                      Clear
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
 
               {/* Main graph + inspector workspace */}
               <main className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
@@ -429,13 +558,12 @@ export default function App() {
                     edges={graph?.edges ?? []}
                     selectedNodeId={selectedNodeId}
                     trace={trace}
+                    searchMatchedIds={combinedSearchMatchedIds}
+                    storeKey={health?.db_path ?? 'default'}
                     theme={theme}
                     loading={loading}
                     onSelectNode={handleSelectNode}
-                    onClearTrace={() => {
-                      setTrace(null);
-                      setSelectedNodeId(null);
-                    }}
+                    onClearTrace={handleClearSelection}
                     onRefresh={() => setRefreshTick((t) => t + 1)}
                   />
                 </div>
@@ -447,10 +575,13 @@ export default function App() {
                     allEdges={graph?.edges ?? []}
                     trace={trace}
                     traceLoading={traceLoading}
+                    searchQuery={searchQuery}
+                    searchMatchedIds={combinedSearchMatchedIds}
                     quarantineResult={quarantineResult}
                     quarantinePending={quarantinePending}
                     quarantineError={quarantineError}
                     onSelectNode={handleSelectNode}
+                    onClearSelection={handleClearSelection}
                     onQuarantine={handleQuarantine}
                   />
                 </div>
