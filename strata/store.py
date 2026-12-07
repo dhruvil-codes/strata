@@ -78,7 +78,16 @@ class StrataStore:
         self._worker = RelateWorker(self.db_path)
         # Initialize connection and schema eagerly so ./strata.rl exists immediately
         # and storage lock errors surface at open time.
-        self._worker.run(lambda _conn: None)
+        try:
+            self._worker.run(lambda _conn: None)
+        except Exception:
+            self._worker.close()
+            raise
+
+    def ping(self) -> bool:
+        """Verify the Relate connection is open, unlocked, and able to execute Cypher."""
+        rows = self._worker.run(lambda conn: _rows(conn, "RETURN 1 AS ok"))
+        return bool(rows and rows[0].get("ok") == 1)
 
     def close(self) -> None:
         """Close the underlying Relate connection and worker thread."""

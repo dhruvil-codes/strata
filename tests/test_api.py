@@ -375,3 +375,195 @@ def test_cli_remember_recall_trace_quarantine_and_demo_builder(tmp_path: Path) -
     assert summary["counts"]["facts_active"] == 3
     assert summary["counts"]["facts_superseded"] == 2
     assert summary["counts"]["decisions_ok"] == 3
+
+def test_health_includes_available_stores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    root_rl = tmp_path / "strata.rl"
+    demo_dir = tmp_path / "demo"
+    demo_dir.mkdir()
+    demo_rl = demo_dir / "demo.rl"
+    extra_txt = tmp_path / "notes.txt"
+    extra_txt.write_text("not a relate file", encoding="utf-8")
+
+    # Initialize both valid .rl stores cleanly.
+    from strata.store import StrataStore
+
+    with StrataStore(root_rl):
+        pass
+    with StrataStore(demo_rl):
+        pass
+
+    app = create_app(db_path=root_rl)
+    with TestClient(app) as client:
+        resp = client.get("/api/health")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["status"] == "ok"
+        assert body["db_path"] == str(root_rl.resolve())
+        assert "version" in body
+        assert body["available_stores"] == sorted(
+            [str(root_rl.resolve()), str(demo_rl.resolve())]
+        )
+        assert str(extra_txt.resolve()) not in body["available_stores"]
+
+
+def test_open_store_valid_switch_noop_and_releases_old_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    from strata.store import StrataStore
+
+    store_a = tmp_path / "alpha.rl"
+    store_b = tmp_path / "beta.rl"
+
+    with StrataStore(store_a) as sa:
+        sa.remember(
+            entity="AlphaService",
+            slot="alphaservice/mode",
+            text="Alpha uses gRPC",
+            tool="Read",
+            source="docs/alpha.md",
+        )
+    with StrataStore(store_b) as sb:
+        sb.remember(
+            entity="BetaService",
+            slot="betaservice/mode",
+            text="Beta uses REST",
+            tool="Read",
+            source="docs/beta.md",
+        )
+
+    app = create_app(db_path=store_a)
+    with TestClient(app) as client:
+        # Initially serving store_a.
+        assert client.get("/api/health").json()["db_path"] == str(store_a.resolve())
+        g_a = client.get("/api/graph").json()
+        assert any(n["label"] == "AlphaService" for n in g_a["nodes"])
+        assert not any(n["label"] == "BetaService" for n in g_a["nodes"])
+
+        # Same-path switch is a clean 200 no-op without closing or locking.
+        noop = client.post("/api/open", json={"db_path": str(store_a)})
+        assert noop.status_code == 200
+        noop_body = noop.json()
+        assert noop_body["status"] == "ok"
+        assert noop_body["db_path"] == str(store_a.resolve())
+        assert noop_body["previous_db_path"] == str(store_a.resolve())
+        assert noop_body["switched"] is False
+        assert str(store_a.resolve()) in noop_body["available_stores"]
+
+        # Switch to store_b.
+        switched = client.post("/api/open", json={"db_path": str(store_b)})
+        assert switched.status_code == 200
+        sw_body = switched.json()
+        assert sw_body["status"] == "ok"
+        assert sw_body["db_path"] == str(store_b.resolve())
+        assert sw_body["previous_db_path"] == str(store_a.resolve())
+        assert sw_body["switched"] is True
+        assert str(store_b.resolve()) in sw_body["available_stores"]
+
+        # Health and graph now reflect store_b.
+        assert client.get("/api/health").json()["db_path"] == str(store_b.resolve())
+        g_b = client.get("/api/graph").json()
+        assert any(n["label"] == "BetaService" for n in g_b["nodes"])
+        assert not any(n["label"] == "AlphaService" for n in g_b["nodes"])
+
+        # Old store_a lock must be released so another handle can open it immediately.
+        with StrataStore(store_a) as reopened_a:
+            assert reopened_a.ping() is True
+            assert len(reopened_a.recall(entity="AlphaService")) == 1
+
+        # Relative path resolves cleanly against server cwd.
+        rel_switch = client.post("/api/open", json={"db_path": "./alpha.rl"})
+        assert rel_switch.status_code == 200
+        assert rel_switch.json()["db_path"] == str(store_a.resolve())
+        assert rel_switch.json()["switched"] is True
+
+
+def test_open_store_rejects_invalid_corrupt_and_locked_preserving_active(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    from strata.store import StrataStore
+
+    active_rl = tmp_path / "active.rl"
+    locked_rl = tmp_path / "locked.rl"
+    missing_rl = tmp_path / "does-not-exist.rl"
+    subdir = tmp_path / "some_dir.rl"
+    subdir.mkdir()
+    not_rl = tmp_path / "readme.txt"
+    not_rl.write_text("plain text", encoding="utf-8")
+    corrupt_rl = tmp_path / "corrupt.rl"
+    corrupt_rl.write_bytes(b"definitely not a valid relate database file\x00\xff\xfe")
+
+    with StrataStore(active_rl) as sa:
+        sa.remember(
+            entity="ActiveSvc",
+            slot="activesvc/state",
+            text="Still alive",
+            tool="Read",
+            source="docs/active.md",
+        )
+    with StrataStore(locked_rl):
+        pass
+
+    app = create_app(db_path=active_rl)
+    with TestClient(app) as client:
+        # 1. Empty/whitespace path -> 400
+        assert client.post("/api/open", json={"db_path": "   "}).status_code == 400
+
+        # 2. Missing .rl path -> 400 and must NOT create the file
+        r_missing = client.post("/api/open", json={"db_path": str(missing_rl)})
+        assert r_missing.status_code == 400
+        assert not missing_rl.exists()
+
+        # 3. Directory path -> 400
+        assert client.post("/api/open", json={"db_path": str(subdir)}).status_code == 400
+
+        # 4. Non-.rl file -> 400
+        assert client.post("/api/open", json={"db_path": str(not_rl)}).status_code == 400
+
+        # 5. Corrupt .rl file -> 400
+        r_corrupt = client.post("/api/open", json={"db_path": str(corrupt_rl)})
+        assert r_corrupt.status_code == 400
+
+        # 6. Locked .rl file held by another StrataStore -> 400
+        with StrataStore(locked_rl):
+            r_locked = client.post("/api/open", json={"db_path": str(locked_rl)})
+            assert r_locked.status_code == 400
+            assert "storage locked" in r_locked.json()["detail"].lower()
+
+        # Active store must remain completely intact and queryable after all failures.
+        assert client.get("/api/health").json()["db_path"] == str(active_rl.resolve())
+        rec = client.get("/api/recall", params={"entity": "ActiveSvc"})
+        assert rec.status_code == 200
+        assert rec.json()["count"] == 1
+        assert rec.json()["facts"][0]["text"] == "Still alive"
+
+
+def test_open_store_loopback_guard_and_remote_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("STRATA_ALLOW_REMOTE_OPEN", raising=False)
+    from strata.store import StrataStore
+
+    store_a = tmp_path / "a.rl"
+    store_b = tmp_path / "b.rl"
+    with StrataStore(store_a):
+        pass
+    with StrataStore(store_b):
+        pass
+
+    app = create_app(db_path=store_a)
+    with TestClient(app, client=("192.0.2.55", 54321)) as remote_client:
+        denied = remote_client.post("/api/open", json={"db_path": str(store_b)})
+        assert denied.status_code == 403
+        assert remote_client.get("/api/health").json()["db_path"] == str(store_a.resolve())
+
+        monkeypatch.setenv("STRATA_ALLOW_REMOTE_OPEN", "1")
+        allowed = remote_client.post("/api/open", json={"db_path": str(store_b)})
+        assert allowed.status_code == 200
+        assert allowed.json()["switched"] is True
+        assert allowed.json()["db_path"] == str(store_b.resolve())
