@@ -1,54 +1,16 @@
 @import "tailwindcss";
 
-/* Editorial microinteractions grounded in emil-design-eng, jakubkrehel/better-motion, and transitions.dev.
-   Zero decorative scroll fade-ins on sections; motion lives strictly on interactive state changes. */
-
-@keyframes tx-number-pop {
-  0% {
-    opacity: 0.45;
-    transform: translateY(4px) scale(0.95);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
 @keyframes tx-text-swap {
-  0% {
-    opacity: 0;
-    filter: blur(2px);
-    transform: translateY(3px);
-  }
-  100% {
-    opacity: 1;
-    filter: blur(0);
-    transform: translateY(0);
-  }
+  from { opacity: 0; filter: blur(2px); transform: translateY(3px); }
+  to { opacity: 1; filter: blur(0); transform: translateY(0); }
 }
 
 @keyframes tx-icon-in {
-  0% {
-    opacity: 0;
-    filter: blur(2px);
-    transform: scale(0.8);
-  }
-  100% {
-    opacity: 1;
-    filter: blur(0);
-    transform: scale(1);
-  }
+  from { opacity: 0; filter: blur(2px); transform: scale(0.8); }
+  to { opacity: 1; filter: blur(0); transform: scale(1); }
 }
 
-.tx-number-pop {
-  display: inline-block;
-  font-variant-numeric: tabular-nums;
-  animation: tx-number-pop 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.tx-text-swap {
-  animation: tx-text-swap 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
+.tx-text-swap { animation: tx-text-swap 180ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 
 .tx-icon-in {
   display: inline-flex;
@@ -57,54 +19,20 @@
   animation: tx-icon-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.tx-press {
-  transition: transform 90ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
+.tx-press { transition: transform 120ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.tx-press:active:not(:disabled) { transform: scale(0.97); }
 
-.tx-press:active:not(:disabled) {
-  transform: scale(0.98);
-}
-
-.tx-bar-fill {
-  transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.tx-seg-indicator {
-  transition:
-    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    width 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
+.tx-seg-indicator { transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1); }
 
 .ascii-pre {
   font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
   white-space: pre;
-  line-height: 1.48;
+  line-height: 1.5;
   letter-spacing: 0;
   overflow-x: auto;
 }
 
-.hero-ascii-backdrop {
-  font-family: var(--font-mono);
-  white-space: pre;
-  line-height: 1.65;
-  color: var(--dot);
-  user-select: none;
-  pointer-events: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .tx-number-pop,
-  .tx-text-swap,
-  .tx-icon-in {
-    animation: none;
-  }
-
-  .tx-press,
-  .tx-press:active:not(:disabled),
-  .tx-bar-fill,
-  .tx-seg-indicator {
-    transition: none;
-    transform: none;
-  }
+  .tx-text-swap, .tx-icon-in { animation: none; }
+  .tx-press, .tx-press:active:not(:disabled), .tx-seg-indicator { transition: none; transform: none; }
 }

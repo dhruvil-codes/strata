@@ -30,3 +30,4 @@ landing/dist/
 # OS and logs
 .DS_Store
 *.log
+*.tsbuildinfo
