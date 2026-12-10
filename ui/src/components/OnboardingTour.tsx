@@ -17,36 +17,36 @@ const TOUR_STEPS: TourStep[] = [
   {
     id: 'status',
     target: '[data-tour="status"]',
-    title: 'Memory health at a glance',
-    body: 'Track active memories, replaced versions, blocked sources, and decisions that need review. Click any counter to jump straight to that item.',
+    title: 'What your AI remembers right now',
+    body: 'See everything your AI has saved: what it uses today, older notes that were updated, bad notes you turned off, and changes that need a look. Click any number to jump straight to it.',
     preferPlacement: 'bottom',
   },
   {
     id: 'timeline',
     target: '[data-tour="timeline"]',
-    title: 'Rewind what your agent knew',
-    body: 'Drag the timeline across checkpoints, then flip between What agent thought and What was actually true to spot stale overrides.',
+    title: 'Go back in time',
+    body: 'Slide this bar to see what your AI knew on any day. Switch between What agent thought and What was actually true to spot when it picked up wrong info.',
     preferPlacement: 'bottom',
   },
   {
     id: 'graph',
     target: '[data-tour="graph"]',
-    title: 'Trace how facts connect',
-    body: 'Search across memories or click any node in the graph to highlight where a fact came from and every code decision that relied on it.',
+    title: 'See how everything links up',
+    body: 'Each shape is a note, file, or code change. Search to find anything fast, or click any item to see where the AI read it and which code changes used it.',
     preferPlacement: 'right',
   },
   {
     id: 'inspector',
     target: '[data-tour="inspector"]',
-    title: 'Inspect sources and undo bad facts',
-    body: 'Browse memories by component, compare what changed between versions, or click Block & restore to reject a bad source and restore the previous truth.',
+    title: 'Read details and undo mistakes',
+    body: 'Click any item to see the full note and where it came from. If the AI learned something wrong, click Block & restore to turn off the bad note and bring back the right one.',
     preferPlacement: 'left',
   },
   {
     id: 'connect',
     target: '[data-tour="connect"]',
-    title: 'Connected to your coding agents',
-    body: 'Switch .rl memory stores, toggle live sync as your agent works, or open Connect agent to copy the MCP config and agent prompt.',
+    title: 'Connect your coding tools',
+    body: 'Switch between project memory files, turn on live refresh while you code, or click Connect agent to copy setup steps and a ready-made prompt for your AI.',
     preferPlacement: 'bottom',
   },
 ];
@@ -257,7 +257,7 @@ export function OnboardingTour({
                 pendingLabel="Loading demo"
                 onClick={onSeedDemo}
               >
-                Load 4-day sample incident
+                Load sample project
               </Button>
             </div>
           ) : null}
