@@ -37,7 +37,9 @@ class StrataProxyClient:
         probe_timeout: float = 0.5,
         request_timeout: float = 15.0,
     ) -> None:
-        raw_db = db_path if db_path is not None else os.environ.get("STRATA_DB", "./strata.rl")
+        env_db = os.environ.get("STRATA_DB")
+        self.db_explicit = db_path is not None or bool(env_db)
+        raw_db = db_path if db_path is not None else (env_db or "./strata.rl")
         self.db_path = Path(raw_db).expanduser().resolve()
         env_url = os.environ.get("STRATA_URL")
         self.url_explicit = bool(server_url or env_url)
@@ -53,7 +55,7 @@ class StrataProxyClient:
                 if resp.status_code != 200:
                     return None
                 data = resp.json()
-                if self.url_explicit:
+                if self.url_explicit or not self.db_explicit:
                     return self.server_url
                 remote_db = data.get("db_path")
                 if remote_db and Path(remote_db).expanduser().resolve() == self.db_path:

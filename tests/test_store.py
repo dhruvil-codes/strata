@@ -513,3 +513,36 @@ def test_remember_batch_atomic_rollback_on_error(tmp_path: Path) -> None:
                 ]
             )
         assert store.graph_as_of()["nodes"] == []
+
+
+def test_recall_pushes_query_and_limit_into_cypher(tmp_path: Path) -> None:
+    db = tmp_path / "cypher_recall.rl"
+    with StrataStore(db) as store:
+        store.remember(
+            entity="PaymentService",
+            slot="paymentservice/auth",
+            text="Uses OAuth2 client credentials",
+            recorded_at="2026-12-01T09:00:00Z",
+        )
+        store.remember(
+            entity="PaymentService",
+            slot="paymentservice/retry",
+            text="Retries 5xx errors with OAuth2 token refresh",
+            recorded_at="2026-12-01T10:00:00Z",
+        )
+        store.remember(
+            entity="BillingWorker",
+            slot="billing/currency",
+            text="Defaults to USD",
+            recorded_at="2026-12-01T11:00:00Z",
+        )
+
+        facts, cypher, _ = store.recall_with_meta(query="oauth2", limit=1)
+        assert "CONTAINS toLower($q)" in cypher
+        assert "LIMIT $limit" in cypher
+        assert len(facts) == 1
+        assert facts[0]["slot"] == "paymentservice/retry"
+
+        by_entity_name, _, _ = store.recall_with_meta(query="BillingWorker", limit=5)
+        assert len(by_entity_name) == 1
+        assert by_entity_name[0]["slot"] == "billing/currency"

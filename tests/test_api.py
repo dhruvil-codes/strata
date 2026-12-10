@@ -836,3 +836,60 @@ def test_cli_install_global_mcp_merge_and_local_only(
     res_again = runner.invoke(cli_app, ["install"])
     assert res_again.exit_code == 0, res_again.output
     assert "All configs already up to date." in res_again.output
+
+    # 4. Outdated Strata-managed SKILL.md is refreshed on re-install; custom SKILL.md is preserved.
+    skill_file = project_dir / "SKILL.md"
+    skill_file.write_text("---\nname: strata-memory\ndescription: old\n---\n# Old\n", encoding="utf-8")
+    res_refresh = runner.invoke(cli_app, ["install", "--local-only"])
+    assert res_refresh.exit_code == 0, res_refresh.output
+    assert "updated" in res_refresh.output
+    assert "strata_remember_batch" in skill_file.read_text(encoding="utf-8")
+
+    custom_skill = "---\nname: custom-team-skill\n---\n# Keep me\n"
+    skill_file.write_text(custom_skill, encoding="utf-8")
+    res_custom = runner.invoke(cli_app, ["install", "--local-only"])
+    assert res_custom.exit_code == 0, res_custom.output
+    assert skill_file.read_text(encoding="utf-8") == custom_skill
+
+
+def test_default_proxy_follows_running_server_and_bundled_ui_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from strata.api import _default_ui_dist
+
+    assert (_default_ui_dist() / "index.html").is_file()
+
+    # Default MCP proxy (no explicit db_path) should follow a running server even if
+    # that server has a different .rl file active (e.g. demo/strata.rl or UI Switch .rl).
+    demo_db = tmp_path / "demo.rl"
+    port = _free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    fastapi_app = create_app(db_path=demo_db)
+    config = uvicorn.Config(fastapi_app, host="127.0.0.1", port=port, log_level="error")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.time() + 5.0
+        while time.time() < deadline:
+            try:
+                if httpx.get(f"{base_url}/api/health", timeout=0.5).status_code == 200:
+                    break
+            except Exception:
+                time.sleep(0.05)
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv("STRATA_DB", raising=False)
+        monkeypatch.delenv("STRATA_URL", raising=False)
+        proxy = StrataProxyClient()
+        proxy.server_url = base_url  # point default probe to ephemeral test server
+        assert proxy.active_server_url() == base_url
+
+        # Explicit --db pointing elsewhere still bypasses the mismatched server.
+        other_db = tmp_path / "other.rl"
+        explicit_proxy = StrataProxyClient(db_path=other_db)
+        explicit_proxy.server_url = base_url
+        assert explicit_proxy.active_server_url() is None
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5.0)

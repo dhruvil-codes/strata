@@ -172,7 +172,7 @@ export default function App() {
               ids.add(fact.from_episode.id);
             }
             for (const entity of fact.about) {
-              ids.add(entity.key);
+              ids.add(`ent:${entity.key}`);
             }
           }
           setRecallMatchedIds(ids);

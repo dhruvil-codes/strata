@@ -672,8 +672,15 @@ class StrataStore:
         else:
             entity_match = ""
 
+        q_filter_clause = ""
         if q:
             params["q"] = q
+            q_filter_clause = (
+                "WHERE (toLower(f.text) CONTAINS toLower($q) "
+                "OR toLower(f.slot) CONTAINS toLower($q) "
+                "OR any(a IN about WHERE toLower(coalesce(a.name, '')) CONTAINS toLower($q) "
+                "OR toLower(coalesce(a.key, '')) CONTAINS toLower($q))) "
+            )
 
         cypher = (
             "MATCH (f:Fact) "
@@ -681,23 +688,24 @@ class StrataStore:
             + "WHERE "
             + " AND ".join(where_parts)
             + " OPTIONAL MATCH (f)-[:ABOUT]->(e:Entity) "
+            + "WITH f, collect(DISTINCT {key: e.key, name: e.name, kind: e.kind}) AS about "
+            + q_filter_clause
             + "OPTIONAL MATCH (f)-[:FROM]->(ep:Episode) "
             + "OPTIONAL MATCH (f)-[:SUPERSEDES]->(prev:Fact) "
             + "RETURN f.id AS id, f.slot AS slot, f.text AS text, f.status AS status, "
             + "f.validFrom AS valid_from, f.validTo AS valid_to, "
             + "f.recordedAt AS recorded_at, f.closedAt AS closed_at, "
-            + "collect(DISTINCT {key: e.key, name: e.name, kind: e.kind}) AS about, "
+            + "about, "
             + "ep.id AS ep_id, ep.session AS ep_session, ep.kind AS ep_kind, "
             + "ep.tool AS ep_tool, ep.source AS ep_source, ep.at AS ep_at, ep.text AS ep_text, "
             + "prev.id AS prev_id, prev.text AS prev_text "
-            + "ORDER BY f.recordedAt DESC"
+            + "ORDER BY f.recordedAt DESC LIMIT $limit"
         )
 
         def _op(conn: Any) -> list[dict[str, Any]]:
             raw_rows = _rows(conn, cypher, params)
             results: list[dict[str, Any]] = []
             seen_ids: set[str] = set()
-            q_lower = q.lower()
 
             for row in raw_rows:
                 fid = row["id"]
@@ -713,16 +721,6 @@ class StrataStore:
                     for item in (row.get("about") or [])
                     if item and item.get("key") is not None
                 ]
-
-                if q_lower:
-                    haystacks = [
-                        (row.get("text") or "").lower(),
-                        (row.get("slot") or "").lower(),
-                        *[str(a["name"] or "").lower() for a in about_list],
-                        *[str(a["key"] or "").lower() for a in about_list],
-                    ]
-                    if not any(q_lower in h for h in haystacks):
-                        continue
 
                 seen_ids.add(fid)
                 from_episode = (
@@ -811,30 +809,123 @@ class StrataStore:
                 "RETURN e, ep, f, d"
             )
 
-        def _load_full(conn: Any) -> dict[str, Any]:
-            entities = _rows(
+        def _load_snapshot(conn: Any) -> dict[str, Any]:
+            # Collect all store timestamps via Cypher so the scrubber range never collapses.
+            timeline_vals: list[Any] = []
+            for row in _rows(conn, "MATCH (ep:Episode) RETURN ep.at AS ts"):
+                timeline_vals.append(row["ts"])
+            for row in _rows(
                 conn,
-                "MATCH (e:Entity) RETURN e.key AS key, e.name AS name, e.kind AS kind",
-            )
-            episodes = _rows(
-                conn,
-                "MATCH (ep:Episode) RETURN ep.id AS id, ep.session AS session, ep.kind AS kind, "
-                "ep.tool AS tool, ep.source AS source, ep.at AS at, ep.text AS text",
-            )
-            facts = _rows(
-                conn,
-                "MATCH (f:Fact) RETURN f.id AS id, f.slot AS slot, f.text AS text, "
-                "f.validFrom AS valid_from, f.validTo AS valid_to, "
-                "f.recordedAt AS recorded_at, f.closedAt AS closed_at, f.status AS status",
-            )
-            decisions = _rows(
-                conn,
-                "MATCH (d:Decision) RETURN d.id AS id, d.summary AS summary, d.at AS at, d.status AS status",
-            )
-            reviews = _rows(
-                conn,
-                "MATCH (r:Review) RETURN r.id AS id, r.by AS by, r.at AS at, r.reason AS reason",
-            )
+                "MATCH (f:Fact) RETURN f.validFrom AS vf, f.recordedAt AS ra, f.closedAt AS ca",
+            ):
+                timeline_vals.extend((row["vf"], row["ra"], row["ca"]))
+            for row in _rows(conn, "MATCH (d:Decision) RETURN d.at AS ts"):
+                timeline_vals.append(row["ts"])
+            for row in _rows(conn, "MATCH (r:Review) RETURN r.at AS ts"):
+                timeline_vals.append(row["ts"])
+
+            # Push temporal predicates into Relate Cypher queries for belief / truth snapshots.
+            if at_ts is None:
+                entities = _rows(
+                    conn,
+                    "MATCH (e:Entity) RETURN e.key AS key, e.name AS name, e.kind AS kind",
+                )
+                episodes = _rows(
+                    conn,
+                    "MATCH (ep:Episode) RETURN ep.id AS id, ep.session AS session, ep.kind AS kind, "
+                    "ep.tool AS tool, ep.source AS source, ep.at AS at, ep.text AS text",
+                )
+                facts = _rows(
+                    conn,
+                    "MATCH (f:Fact) RETURN f.id AS id, f.slot AS slot, f.text AS text, "
+                    "f.validFrom AS valid_from, f.validTo AS valid_to, "
+                    "f.recordedAt AS recorded_at, f.closedAt AS closed_at, f.status AS status",
+                )
+                decisions = _rows(
+                    conn,
+                    "MATCH (d:Decision) RETURN d.id AS id, d.summary AS summary, d.at AS at, d.status AS status",
+                )
+                reviews = _rows(
+                    conn,
+                    "MATCH (r:Review) RETURN r.id AS id, r.by AS by, r.at AS at, r.reason AS reason",
+                )
+            elif mode == "belief":
+                p = {"at": at_ts}
+                facts = _rows(
+                    conn,
+                    "MATCH (f:Fact) WHERE f.recordedAt <= datetime($at) "
+                    "RETURN f.id AS id, f.slot AS slot, f.text AS text, "
+                    "f.validFrom AS valid_from, f.validTo AS valid_to, "
+                    "f.recordedAt AS recorded_at, f.closedAt AS closed_at, f.status AS status",
+                    p,
+                )
+                episodes_by_time = _rows(
+                    conn,
+                    "MATCH (ep:Episode) WHERE ep.at <= datetime($at) "
+                    "RETURN ep.id AS id, ep.session AS session, ep.kind AS kind, "
+                    "ep.tool AS tool, ep.source AS source, ep.at AS at, ep.text AS text",
+                    p,
+                )
+                episodes_from_facts = _rows(
+                    conn,
+                    "MATCH (f:Fact)-[:FROM]->(ep:Episode) WHERE f.recordedAt <= datetime($at) "
+                    "RETURN DISTINCT ep.id AS id, ep.session AS session, ep.kind AS kind, "
+                    "ep.tool AS tool, ep.source AS source, ep.at AS at, ep.text AS text",
+                    p,
+                )
+                ep_map = {row["id"]: row for row in episodes_by_time}
+                for row in episodes_from_facts:
+                    ep_map.setdefault(row["id"], row)
+                episodes = list(ep_map.values())
+                decisions = _rows(
+                    conn,
+                    "MATCH (d:Decision) WHERE d.at <= datetime($at) "
+                    "RETURN d.id AS id, d.summary AS summary, d.at AS at, d.status AS status",
+                    p,
+                )
+                reviews = _rows(
+                    conn,
+                    "MATCH (r:Review) WHERE r.at <= datetime($at) "
+                    "RETURN r.id AS id, r.by AS by, r.at AS at, r.reason AS reason",
+                    p,
+                )
+                entities = _rows(
+                    conn,
+                    "MATCH (e:Entity) RETURN e.key AS key, e.name AS name, e.kind AS kind",
+                )
+            else:
+                p = {"at": at_ts}
+                facts = _rows(
+                    conn,
+                    "MATCH (f:Fact) WHERE f.status <> 'quarantined' "
+                    "AND f.validFrom <= datetime($at) "
+                    "AND (f.validTo IS NULL OR f.validTo > datetime($at)) "
+                    "RETURN f.id AS id, f.slot AS slot, f.text AS text, "
+                    "f.validFrom AS valid_from, f.validTo AS valid_to, "
+                    "f.recordedAt AS recorded_at, f.closedAt AS closed_at, f.status AS status",
+                    p,
+                )
+                episodes = _rows(
+                    conn,
+                    "MATCH (f:Fact)-[:FROM]->(ep:Episode) "
+                    "WHERE f.status <> 'quarantined' "
+                    "AND f.validFrom <= datetime($at) "
+                    "AND (f.validTo IS NULL OR f.validTo > datetime($at)) "
+                    "RETURN DISTINCT ep.id AS id, ep.session AS session, ep.kind AS kind, "
+                    "ep.tool AS tool, ep.source AS source, ep.at AS at, ep.text AS text",
+                    p,
+                )
+                decisions = _rows(
+                    conn,
+                    "MATCH (d:Decision) WHERE d.status <> 'poisoned' AND d.at <= datetime($at) "
+                    "RETURN d.id AS id, d.summary AS summary, d.at AS at, d.status AS status",
+                    p,
+                )
+                reviews = []
+                entities = _rows(
+                    conn,
+                    "MATCH (e:Entity) RETURN e.key AS key, e.name AS name, e.kind AS kind",
+                )
 
             edges_raw: list[dict[str, str]] = []
             for row in _rows(
@@ -881,6 +972,7 @@ class StrataStore:
                 edges_raw.append({"source": row["src"], "target": row["dst"], "type": "REJECTS"})
 
             return {
+                "timeline_vals": timeline_vals,
                 "entities": entities,
                 "episodes": episodes,
                 "facts": facts,
@@ -889,7 +981,7 @@ class StrataStore:
                 "edges": edges_raw,
             }
 
-        raw = self._worker.run(_load_full)
+        raw = self._worker.run(_load_snapshot)
 
         # Build full timeline across the entire store (never collapses when scrubbing).
         ts_pairs: dict[str, datetime] = {}
@@ -901,16 +993,8 @@ class StrataStore:
                 if iso_str is not None:
                     ts_pairs[iso_str] = dt
 
-        for ep in raw["episodes"]:
-            _add_ts(ep["at"])
-        for f in raw["facts"]:
-            _add_ts(f["valid_from"])
-            _add_ts(f["recorded_at"])
-            _add_ts(f["closed_at"])
-        for d in raw["decisions"]:
-            _add_ts(d["at"])
-        for r in raw["reviews"]:
-            _add_ts(r["at"])
+        for val in raw["timeline_vals"]:
+            _add_ts(val)
 
         timeline = [iso_str for iso_str, _ in sorted(ts_pairs.items(), key=lambda kv: kv[1])]
         min_at = timeline[0] if timeline else None

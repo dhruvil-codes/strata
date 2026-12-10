@@ -31,6 +31,9 @@ strata = "strata.cli:app"
 [tool.setuptools.packages.find]
 include = ["strata*"]
 
+[tool.setuptools.package-data]
+strata = ["ui_dist/*", "ui_dist/**/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

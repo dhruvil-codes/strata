@@ -31,26 +31,31 @@ The graph stores five node labels (`Entity`, `Episode`, `Fact`, `Decision`, `Rev
 
 ## Setup and run
 
-Install Strata, initialize the repository, and start the local server:
+**One-command install into any project** (Python 3.11+, no Node.js required; the Web UI is pre-bundled inside the package):
 
 ```bash
-pip install -e .
-strata install
-strata
+pip install "git+https://github.com/dhruvil-codes/strata.git" && strata install && strata
 ```
 
 `strata install` creates `./strata.rl`, writes `SKILL.md`, and registers the `strata mcp` server for detected coding agents (Claude Code, Cursor, Windsurf, Gemini CLI, Codex, and Antigravity).
 
-Inspect the committed 4-day incident graph:
+**Try the committed 4-day incident demo from a local clone:**
 
 ```bash
+git clone https://github.com/dhruvil-codes/strata.git && cd strata
+pip install -e .
 strata --db ./demo/strata.rl
 ```
+
+Open `http://127.0.0.1:8765`, click **Open Debugger**, and walk through the bitemporal timeline:
+1. Scrub to **Nov 28** and toggle **Agent's View** vs. **Verified Truth** to see CheckoutAPI's backdated retry policy before the agent read `docs/checkout.md` on Day 1.
+2. Scrub to **Day 2 / Day 3** to see an outdated 2023 blog post (`FetchUrl`) supersede PaymentService's OAuth2 docs and poison two downstream code decisions.
+3. Click the Day 2 `FetchUrl` source and hit **Quarantine** to flag both broken decisions and automatically restore Day 1 OAuth2 in one Relate transaction.
 
 Regenerate `./demo/strata.rl` from scratch:
 
 ```bash
-python demo/capture_session.py
+python -m demo.capture_session
 ```
 
 Run the test suite:
@@ -58,6 +63,12 @@ Run the test suite:
 ```bash
 pip install -e ".[dev]"
 pytest -v
+```
+
+Optional frontend development (only needed if editing `ui/`):
+
+```bash
+cd ui && npm install && npm run dev
 ```
 
 ## Where the data lives

@@ -94,7 +94,10 @@ class OpenStoreRequest(BaseModel):
 
 
 def _default_ui_dist() -> Path:
-    return Path(__file__).resolve().parent.parent / "ui" / "dist"
+    dev_dist = Path(__file__).resolve().parent.parent / "ui" / "dist"
+    if (dev_dist / "index.html").is_file():
+        return dev_dist
+    return Path(__file__).resolve().parent / "ui_dist"
 
 
 def _is_loopback_client(request: Request) -> bool:

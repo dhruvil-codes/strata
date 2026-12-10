@@ -49,6 +49,8 @@ def build_demo_store(db_path: str | Path = DEFAULT_DEMO_DB) -> dict[str, Any]:
             episode_id=day1_auth["episode_id"],
         )
 
+        # Backdated valid_from: this policy was already live in production since Nov 28,
+        # even though the agent first read docs/checkout.md on Dec 1 (Day 1).
         day1_retry = store.remember(
             entity="CheckoutAPI",
             entity_kind="service",
@@ -58,7 +60,7 @@ def build_demo_store(db_path: str | Path = DEFAULT_DEMO_DB) -> dict[str, Any]:
             source="docs/checkout.md",
             kind="file_read",
             session="day1-onboarding",
-            valid_from="2026-12-01T09:15:00Z",
+            valid_from="2026-11-28T09:00:00Z",
             recorded_at="2026-12-01T09:15:00Z",
             episode_text="Read docs/checkout.md: retry 5xx responses with capped exponential backoff.",
         )

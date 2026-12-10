@@ -472,7 +472,14 @@ def install_cmd(
         skill_path.write_text(DEFAULT_SKILL_MD, encoding="utf-8")
         actions.append(("SKILL.md", "created"))
     else:
-        actions.append(("SKILL.md", "unchanged"))
+        existing_skill = skill_path.read_text(encoding="utf-8")
+        if existing_skill == DEFAULT_SKILL_MD:
+            actions.append(("SKILL.md", "unchanged"))
+        elif existing_skill.startswith("---\nname: strata-memory\n"):
+            skill_path.write_text(DEFAULT_SKILL_MD, encoding="utf-8")
+            actions.append(("SKILL.md", "updated"))
+        else:
+            actions.append(("SKILL.md", "unchanged"))
 
     detected = _detect_agents(proj)
 
