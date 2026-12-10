@@ -23,11 +23,9 @@ const Overview = lazy(() =>
 );
 import { StoreSwitcherDialog } from '@/components/StoreSwitcherDialog';
 import { TimeSlider } from '@/components/TimeSlider';
-import { Close, DataBase, Icon, Moon, Pause, Play, Renew, Search, Sun, Terminal } from '@/components/sodium/icon';
+import { DataBase, Icon, Moon, Pause, Play, Renew, Sun, Terminal } from '@/components/sodium/icon';
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/sodium/ui/alert';
 import { Button } from '@/components/sodium/ui/button';
-import { Field, FieldLabel } from '@/components/sodium/ui/field';
-import { Input } from '@/components/sodium/ui/input';
 import { SegmentedControl, SegmentedControlItem } from '@/components/sodium/ui/segmented-control';
 import { StatusStrip, StatusStripCell, StatusStripLabel, StatusStripValue } from '@/components/sodium/ui/status-strip';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/sodium/ui/tooltip';
@@ -373,25 +371,41 @@ export default function App() {
                       </TooltipContent>
                     </Tooltip>
 
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      aria-pressed={autoPoll}
-                      onClick={() => setAutoPoll((v) => !v)}
-                    >
-                      <Icon icon={autoPoll ? Pause : Play} size={14} />
-                      {autoPoll ? 'Pause live poll' : 'Auto poll'}
-                    </Button>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            variant={autoPoll ? 'secondary' : 'ghost'}
+                            size="icon-sm"
+                            aria-pressed={autoPoll}
+                            aria-label={autoPoll ? 'Pause live poll' : 'Enable live auto poll'}
+                            onClick={() => setAutoPoll((v) => !v)}
+                          />
+                        }
+                      >
+                        <Icon icon={autoPoll ? Pause : Play} size={14} />
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        {autoPoll ? 'Pause live auto poll (5s)' : 'Enable live auto poll (5s)'}
+                      </TooltipContent>
+                    </Tooltip>
 
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      pending={loading}
-                      onClick={() => setRefreshTick((t) => t + 1)}
-                    >
-                      <Icon icon={Renew} size={14} />
-                      Refresh
-                    </Button>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            pending={loading}
+                            aria-label="Refresh graph"
+                            onClick={() => setRefreshTick((t) => t + 1)}
+                          />
+                        }
+                      >
+                        <Icon icon={Renew} size={14} />
+                      </TooltipTrigger>
+                      <TooltipContent>Refresh graph</TooltipContent>
+                    </Tooltip>
                   </>
                 ) : null}
 
@@ -541,41 +555,6 @@ export default function App() {
                 onModeChange={setMode}
               />
 
-              {/* Live Search / Recall bar */}
-              <div className="flex flex-wrap items-center gap-2 border border-line bg-panel px-3 py-2">
-                <div className="min-w-0 flex-1">
-                  <Field>
-                    <FieldLabel className="sr-only">Search memories</FieldLabel>
-                    <Input
-                      value={searchQuery}
-                      onValueChange={(next) => setSearchQuery(next)}
-                      placeholder="Search memories, components, or code decisions..."
-                      leading={<Icon icon={Search} size={14} />}
-                    />
-                  </Field>
-                </div>
-                {searchQuery.trim() ? (
-                  <div className="flex items-center gap-2">
-                    <span className="type-caption text-text-2">
-                      {searchLoading
-                        ? 'Searching...'
-                        : `${combinedSearchMatchedIds?.size ?? 0} matches`}
-                    </span>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        setSearchQuery('');
-                        setRecallMatchedIds(null);
-                      }}
-                    >
-                      <Icon icon={Close} size={14} />
-                      Clear
-                    </Button>
-                  </div>
-                ) : null}
-              </div>
-
               {/* Main graph + inspector workspace */}
               <main className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
                 <div className="min-w-0 lg:col-span-8">
@@ -585,11 +564,18 @@ export default function App() {
                     hasAnyMemories={(graph?.timeline?.length ?? 0) > 0}
                     selectedNodeId={selectedNodeId}
                     trace={trace}
+                    searchQuery={searchQuery}
+                    searchLoading={searchLoading}
                     searchMatchedIds={combinedSearchMatchedIds}
                     storeKey={health?.db_path ?? 'default'}
                     theme={theme}
                     loading={loading}
                     demoSeeding={demoSeeding}
+                    onSearchQueryChange={setSearchQuery}
+                    onClearSearch={() => {
+                      setSearchQuery('');
+                      setRecallMatchedIds(null);
+                    }}
                     onSelectNode={handleSelectNode}
                     onClearTrace={handleClearSelection}
                     onRefresh={() => setRefreshTick((t) => t + 1)}

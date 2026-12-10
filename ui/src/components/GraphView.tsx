@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ForceGraph2D, { type ForceGraphMethods, type LinkObject, type NodeObject } from 'react-force-graph-2d';
 import type { EdgeType, GraphEdge, GraphNode, TraceResponse } from '@/api';
-import { Close, ExpandAll, Icon, Renew } from '@/components/sodium/icon';
+import { Close, ExpandAll, Icon, Renew, Search } from '@/components/sodium/icon';
 import { Button } from '@/components/sodium/ui/button';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyIcon, EmptyTitle } from '@/components/sodium/ui/empty-state';
+import { Field, FieldLabel } from '@/components/sodium/ui/field';
 import { Frame, FrameActions, FrameBody, FrameHeader, FrameTitle, FrameValue } from '@/components/sodium/ui/frame';
+import { Input } from '@/components/sodium/ui/input';
 import { Tag } from '@/components/sodium/ui/tag';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/sodium/ui/tooltip';
 import { readGraphTokens, resolveNodeVisual, type GraphPalette } from '@/lib/graph-tokens';
@@ -16,11 +18,15 @@ interface GraphViewProps {
   hasAnyMemories: boolean;
   selectedNodeId: string | null;
   trace: TraceResponse | null;
+  searchQuery: string;
+  searchLoading: boolean;
   searchMatchedIds: Set<string> | null;
   storeKey: string;
   theme: 'dark' | 'light';
   loading: boolean;
   demoSeeding: boolean;
+  onSearchQueryChange: (next: string) => void;
+  onClearSearch: () => void;
   onSelectNode: (nodeId: string) => void;
   onClearTrace: () => void;
   onRefresh: () => void;
@@ -131,12 +137,16 @@ export function GraphView({
   edges,
   selectedNodeId,
   trace,
+  searchQuery,
+  searchLoading,
   searchMatchedIds,
   hasAnyMemories,
   storeKey,
   theme,
   loading,
   demoSeeding,
+  onSearchQueryChange,
+  onClearSearch,
   onSelectNode,
   onClearTrace,
   onRefresh,
@@ -248,13 +258,13 @@ export function GraphView({
 
     const chargeForce = fg.d3Force('charge') as { strength?: (n: number) => void } | undefined;
     if (chargeForce?.strength) {
-      chargeForce.strength(-165);
+      chargeForce.strength(-270);
     }
     const linkForce = fg.d3Force('link') as { distance?: (n: number) => void } | undefined;
     if (linkForce?.distance) {
-      linkForce.distance(62);
+      linkForce.distance(88);
     }
-    fg.d3Force('strataGravity', createGravityForce(0.065) as never);
+    fg.d3Force('strataGravity', createGravityForce(0.045) as never);
     fg.d3ReheatSimulation();
 
     const timer = window.setTimeout(() => {
@@ -328,7 +338,7 @@ export function GraphView({
         ctx.textAlign = 'center';
         ctx.textBaseline = 'top';
 
-        const shortText = truncateLabel(formatNodeHeadline(nodeObj), 26);
+        const shortText = truncateLabel(formatNodeHeadline(nodeObj), 22);
         const subText = kindLabel(nodeObj.kind, nodeObj.status).toUpperCase();
         const textY = y + baseSize + 5 / scale;
 
@@ -491,7 +501,31 @@ export function GraphView({
       </FrameHeader>
 
       <FrameBody padding="none" className="flex flex-1 flex-col">
-        <div ref={containerRef} className="relative min-h-112 flex-1 bg-page">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line bg-panel px-inset py-2">
+          <div className="min-w-0 flex-1">
+            <Field>
+              <FieldLabel className="sr-only">Search memories</FieldLabel>
+              <Input
+                value={searchQuery}
+                onValueChange={(next) => onSearchQueryChange(next)}
+                placeholder="Search memories, components, or code decisions..."
+                leading={<Icon icon={Search} size={14} />}
+              />
+            </Field>
+          </div>
+          {searchQuery.trim() ? (
+            <div className="flex items-center gap-2">
+              <span className="type-caption text-text-2">
+                {searchLoading ? 'Searching...' : `${searchMatchedIds?.size ?? 0} matches`}
+              </span>
+              <Button variant="ghost" size="sm" onClick={onClearSearch}>
+                <Icon icon={Close} size={14} />
+                Clear
+              </Button>
+            </div>
+          ) : null}
+        </div>
+        <div ref={containerRef} className="relative min-h-120 flex-1 bg-page">
           {nodes.length === 0 ? (
             <div className="flex h-full min-h-112 items-center justify-center p-6">
               {hasAnyMemories ? (
@@ -566,10 +600,16 @@ export function GraphView({
           <LegendItem label="Source" swatchClass="border border-warn bg-warn-tint" />
           <LegendItem label="Current Memory" swatchClass="border border-ok bg-ok" />
           <LegendItem label="Old Version" swatchClass="border border-dashed border-text-3 bg-page" />
-          <LegendItem label="Rejected" swatchClass="border border-fail bg-fail-tint" />
           <LegendItem label="Code Decision" swatchClass="border border-text-1 bg-accent-fill" />
-          <LegendItem label="Affected Decision" swatchClass="border border-fail bg-fail" />
-          <LegendItem label="Quarantine Review" swatchClass="border border-text-1 bg-warn" />
+          {nodes.some((n) => n.kind === 'Fact' && n.status === 'quarantined') ? (
+            <LegendItem label="Rejected" swatchClass="border border-fail bg-fail-tint" />
+          ) : null}
+          {nodes.some((n) => n.kind === 'Decision' && n.status === 'poisoned') ? (
+            <LegendItem label="Affected Decision" swatchClass="border border-fail bg-fail" />
+          ) : null}
+          {nodes.some((n) => n.kind === 'Review') ? (
+            <LegendItem label="Quarantine Review" swatchClass="border border-text-1 bg-warn" />
+          ) : null}
         </div>
       </FrameBody>
     </Frame>
