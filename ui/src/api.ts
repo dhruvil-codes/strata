@@ -204,6 +204,12 @@ export function postQuarantine(payload: {
   });
 }
 
+export function postSeedDemo(): Promise<{ db_path: string; counts: GraphResponse['counts'] }> {
+  return requestJson<{ db_path: string; counts: GraphResponse['counts'] }>('/api/demo/seed', {
+    method: 'POST',
+  });
+}
+
 export function formatStoreLabel(dbPath: string | null | undefined): string {
   if (!dbPath) return 'No .rl store';
   const normalized = dbPath.replace(/\\/g, '/');

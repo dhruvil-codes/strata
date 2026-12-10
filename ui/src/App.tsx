@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   fetchGraph,
   fetchHealth,
@@ -6,6 +6,7 @@ import {
   fetchTrace,
   formatStoreLabel,
   postQuarantine,
+  postSeedDemo,
   type GraphMode,
   type GraphResponse,
   type HealthResponse,
@@ -16,7 +17,10 @@ import {
 import { AgentModal } from '@/components/AgentModal';
 import { GraphView } from '@/components/GraphView';
 import { Inspector } from '@/components/Inspector';
-import { Overview } from '@/components/Overview';
+
+const Overview = lazy(() =>
+  import('@/components/Overview').then((mod) => ({ default: mod.Overview })),
+);
 import { StoreSwitcherDialog } from '@/components/StoreSwitcherDialog';
 import { TimeSlider } from '@/components/TimeSlider';
 import { Close, DataBase, Icon, Moon, Pause, Play, Renew, Search, Sun, Terminal } from '@/components/sodium/icon';
@@ -34,9 +38,9 @@ type WorkspaceView = 'overview' | 'debugger';
 
 function readRouteView(): WorkspaceView {
   const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
-  if (pathname === '/debugger') return 'debugger';
-  if (window.location.hash.toLowerCase() === '#debugger') return 'debugger';
-  return 'overview';
+  if (pathname === '/overview') return 'overview';
+  if (window.location.hash.toLowerCase() === '#overview') return 'overview';
+  return 'debugger';
 }
 
 const EMPTY_COUNTS = {
@@ -74,26 +78,46 @@ export default function App() {
 
   const [agentModalOpen, setAgentModalOpen] = useState(false);
   const [storeSwitcherOpen, setStoreSwitcherOpen] = useState(false);
+  const [demoSeeding, setDemoSeeding] = useState(false);
   const [autoPoll, setAutoPoll] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
 
   const handleViewChange = useCallback((nextView: WorkspaceView) => {
     setActiveView(nextView);
-    const targetPath = nextView === 'debugger' ? '/debugger' : '/';
+    const targetPath = nextView === 'overview' ? '/overview' : '/';
     const currentPath = window.location.pathname.replace(/\/+$/, '') || '/';
     if (currentPath !== targetPath || window.location.hash) {
       window.history.pushState({}, '', targetPath);
     }
   }, []);
 
+  const handleSeedDemo = useCallback(async () => {
+    setDemoSeeding(true);
+    setError(null);
+    try {
+      await postSeedDemo();
+      setAt(null);
+      setMode('belief');
+      setSelectedNodeId(null);
+      setTrace(null);
+      setQuarantineResult(null);
+      setRefreshTick((t) => t + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load sample demo');
+    } finally {
+      setDemoSeeding(false);
+    }
+  }, []);
+
   useEffect(() => {
-    // Normalize legacy hash routes (#debugger / #overview) to clean paths
+    // Normalize legacy routes (/debugger, #debugger, #overview) to clean paths
     const hash = window.location.hash.toLowerCase();
-    if (hash === '#debugger') {
-      window.history.replaceState({}, '', '/debugger');
+    const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
+    if (hash === '#debugger' || pathname === '/debugger') {
+      window.history.replaceState({}, '', '/');
       setActiveView('debugger');
     } else if (hash === '#overview') {
-      window.history.replaceState({}, '', '/');
+      window.history.replaceState({}, '', '/overview');
       setActiveView('overview');
     }
 
@@ -324,8 +348,8 @@ export default function App() {
                   }
                 }}
               >
+                <SegmentedControlItem value="debugger">Graph</SegmentedControlItem>
                 <SegmentedControlItem value="overview">Overview</SegmentedControlItem>
-                <SegmentedControlItem value="debugger">Debugger</SegmentedControlItem>
               </SegmentedControl>
 
               <TooltipProvider>
@@ -401,11 +425,13 @@ export default function App() {
           </header>
 
           {activeView === 'overview' ? (
-            <Overview
-              theme={theme}
-              onOpenDebugger={() => handleViewChange('debugger')}
-              onOpenAgentModal={() => setAgentModalOpen(true)}
-            />
+            <Suspense fallback={null}>
+              <Overview
+                theme={theme}
+                onOpenDebugger={() => handleViewChange('debugger')}
+                onOpenAgentModal={() => setAgentModalOpen(true)}
+              />
+            </Suspense>
           ) : (
             <>
               {/* Connection error banner */}
@@ -556,15 +582,19 @@ export default function App() {
                   <GraphView
                     nodes={graph?.nodes ?? []}
                     edges={graph?.edges ?? []}
+                    hasAnyMemories={(graph?.timeline?.length ?? 0) > 0}
                     selectedNodeId={selectedNodeId}
                     trace={trace}
                     searchMatchedIds={combinedSearchMatchedIds}
                     storeKey={health?.db_path ?? 'default'}
                     theme={theme}
                     loading={loading}
+                    demoSeeding={demoSeeding}
                     onSelectNode={handleSelectNode}
                     onClearTrace={handleClearSelection}
                     onRefresh={() => setRefreshTick((t) => t + 1)}
+                    onSeedDemo={handleSeedDemo}
+                    onConnectAgent={() => setAgentModalOpen(true)}
                   />
                 </div>
 

@@ -47,7 +47,7 @@ pip install -e .
 strata --db ./demo/strata.rl
 ```
 
-Open `http://127.0.0.1:8765`, click **Open Debugger**, and walk through the bitemporal timeline:
+Open `http://127.0.0.1:8765` (it opens directly on the live graph) and walk through the bitemporal timeline:
 1. Scrub to **Nov 28** and toggle **Agent's View** vs. **Verified Truth** to see CheckoutAPI's backdated retry policy before the agent read `docs/checkout.md` on Day 1.
 2. Scrub to **Day 2 / Day 3** to see an outdated 2023 blog post (`FetchUrl`) supersede PaymentService's OAuth2 docs and poison two downstream code decisions.
 3. Click the Day 2 `FetchUrl` source and hit **Quarantine** to flag both broken decisions and automatically restore Day 1 OAuth2 in one Relate transaction.

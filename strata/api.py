@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from strata import __version__
 from strata.db_worker import StorageLockedError
+from strata.demo_data import seed_demo_store
 from strata.store import StrataStore
 
 DEFAULT_CORS_ORIGINS = [
@@ -430,6 +431,22 @@ def create_app(
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/demo/seed")
+    def post_seed_demo(request: Request, force: bool = False) -> dict[str, Any]:
+        if not _is_loopback_client(request):
+            raise HTTPException(
+                status_code=403,
+                detail="Seeding demo data is restricted to loopback clients.",
+            )
+        with store_lock:
+            active = _get_store_locked(request)
+            if not force and active.graph_as_of()["nodes"]:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Active store already contains memories. Pass force=true or switch to an empty .rl file.",
+                )
+            return seed_demo_store(active)
 
     @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     def api_not_found(rest: str) -> JSONResponse:

@@ -3,7 +3,7 @@ import ForceGraph2D, { type ForceGraphMethods, type LinkObject, type NodeObject 
 import type { EdgeType, GraphEdge, GraphNode, TraceResponse } from '@/api';
 import { Close, ExpandAll, Icon, Renew } from '@/components/sodium/icon';
 import { Button } from '@/components/sodium/ui/button';
-import { Empty, EmptyDescription, EmptyHeader, EmptyIcon, EmptyTitle } from '@/components/sodium/ui/empty-state';
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyIcon, EmptyTitle } from '@/components/sodium/ui/empty-state';
 import { Frame, FrameActions, FrameBody, FrameHeader, FrameTitle, FrameValue } from '@/components/sodium/ui/frame';
 import { Tag } from '@/components/sodium/ui/tag';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/sodium/ui/tooltip';
@@ -13,15 +13,19 @@ import { edgeLabel, formatNodeHeadline, kindLabel } from '@/lib/labels';
 interface GraphViewProps {
   nodes: GraphNode[];
   edges: GraphEdge[];
+  hasAnyMemories: boolean;
   selectedNodeId: string | null;
   trace: TraceResponse | null;
   searchMatchedIds: Set<string> | null;
   storeKey: string;
   theme: 'dark' | 'light';
   loading: boolean;
+  demoSeeding: boolean;
   onSelectNode: (nodeId: string) => void;
   onClearTrace: () => void;
   onRefresh: () => void;
+  onSeedDemo: () => void;
+  onConnectAgent: () => void;
 }
 
 type CanvasNode = NodeObject<GraphNode>;
@@ -128,12 +132,16 @@ export function GraphView({
   selectedNodeId,
   trace,
   searchMatchedIds,
+  hasAnyMemories,
   storeKey,
   theme,
   loading,
+  demoSeeding,
   onSelectNode,
   onClearTrace,
   onRefresh,
+  onSeedDemo,
+  onConnectAgent,
 }: GraphViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const fgRef = useRef<ForceGraphMethods<CanvasNode, CanvasLink> | undefined>(undefined);
@@ -251,7 +259,7 @@ export function GraphView({
 
     const timer = window.setTimeout(() => {
       handleZoomToFit();
-    }, 360);
+    }, 120);
     return () => window.clearTimeout(timer);
   }, [nodeSignature, nodes.length, handleZoomToFit]);
 
@@ -486,16 +494,43 @@ export function GraphView({
         <div ref={containerRef} className="relative min-h-112 flex-1 bg-page">
           {nodes.length === 0 ? (
             <div className="flex h-full min-h-112 items-center justify-center p-6">
-              <Empty variant="plain" reason="empty">
-                <EmptyIcon />
-                <EmptyHeader>
-                  <EmptyTitle>No memories at this point in time</EmptyTitle>
-                  <EmptyDescription>
-                    Move the timeline slider forward, switch between Agent&apos;s View and Verified
-                    Truth, or record memories from your coding agent.
-                  </EmptyDescription>
-                </EmptyHeader>
-              </Empty>
+              {hasAnyMemories ? (
+                <Empty variant="plain" reason="empty">
+                  <EmptyIcon />
+                  <EmptyHeader>
+                    <EmptyTitle>No memories at this point in time</EmptyTitle>
+                    <EmptyDescription>
+                      Move the timeline slider forward, switch between Agent&apos;s View and
+                      Verified Truth, or record memories from your coding agent.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              ) : (
+                <Empty variant="plain" reason="empty">
+                  <EmptyIcon />
+                  <EmptyHeader>
+                    <EmptyTitle>No memories in this store yet</EmptyTitle>
+                    <EmptyDescription>
+                      Your coding agent saves memories here automatically via MCP, or you can load
+                      the 4-day sample incident to test time-travel and quarantine right away.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                  <EmptyContent>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      pending={demoSeeding}
+                      pendingLabel="Loading demo"
+                      onClick={onSeedDemo}
+                    >
+                      Load 4-day demo
+                    </Button>
+                    <Button variant="secondary" size="sm" onClick={onConnectAgent}>
+                      Connect agent
+                    </Button>
+                  </EmptyContent>
+                </Empty>
+              )}
             </div>
           ) : (
             <ForceGraph2D
@@ -509,8 +544,9 @@ export function GraphView({
               nodePointerAreaPaint={paintNodePointerArea}
               linkCanvasObject={paintLink}
               linkCanvasObjectMode={() => 'replace'}
-              cooldownTicks={100}
-              d3AlphaDecay={0.04}
+              warmupTicks={40}
+              cooldownTicks={60}
+              d3AlphaDecay={0.05}
               d3VelocityDecay={0.35}
               onEngineStop={handleZoomToFit}
               onNodeHover={(nodeObj) => {

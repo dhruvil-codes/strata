@@ -893,3 +893,19 @@ def test_default_proxy_follows_running_server_and_bundled_ui_exists(
     finally:
         server.should_exit = True
         thread.join(timeout=5.0)
+
+
+def test_seed_demo_endpoint_populates_empty_store_and_protects_nonempty(tmp_path: Path) -> None:
+    db = tmp_path / "fresh.rl"
+    app = create_app(db_path=db)
+    with TestClient(app) as client:
+        assert client.get("/api/graph").json()["nodes"] == []
+        seeded = client.post("/api/demo/seed")
+        assert seeded.status_code == 200, seeded.text
+        body = seeded.json()
+        assert body["counts"]["facts_active"] == 3
+        assert body["counts"]["decisions_ok"] == 3
+
+        # Re-seeding a non-empty store returns 409 unless force=true.
+        conflict = client.post("/api/demo/seed")
+        assert conflict.status_code == 409
