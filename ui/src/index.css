@@ -77,3 +77,46 @@
     transform: none;
   }
 }
+
+.strata-tour-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: auto;
+}
+
+.strata-tour-spotlight {
+  position: fixed;
+  left: var(--tour-x, 0px);
+  top: var(--tour-y, 0px);
+  width: var(--tour-w, 0px);
+  height: var(--tour-h, 0px);
+  pointer-events: none;
+  border: 1.5px solid var(--accent);
+  box-shadow: 0 0 0 9999px color-mix(in srgb, var(--page) 76%, transparent);
+  transition:
+    left 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.strata-tour-card {
+  position: fixed;
+  left: var(--card-x, 12px);
+  top: var(--card-y, 12px);
+  z-index: 61;
+  width: min(368px, calc(100vw - 24px));
+  background: var(--panel);
+  border: 1px solid var(--line-control);
+  transition:
+    left 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .strata-tour-spotlight,
+  .strata-tour-card {
+    transition: none;
+  }
+}
