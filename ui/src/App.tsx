@@ -323,11 +323,16 @@ export default function App() {
   };
 
   return (
-    <div className="sodium min-h-dvh bg-page text-text-1" data-theme={theme}>
+    <div
+      className={`sodium flex min-h-dvh flex-col bg-page text-text-1 ${
+        activeView === 'debugger' ? 'strata-shell-debugger' : ''
+      }`}
+      data-theme={theme}
+    >
       <SodiumPortalProvider>
-        <div className="mx-auto flex w-full max-w-360 flex-col gap-3 px-4 py-4 sm:px-6">
+        <div className="mx-auto flex min-h-0 w-full max-w-360 flex-1 flex-col gap-2.5 px-4 py-3 sm:px-6">
           {/* Page header */}
-          <header className="flex flex-wrap items-end justify-between gap-3 border-b border-line pb-3">
+          <header className="flex shrink-0 flex-wrap items-end justify-between gap-3 border-b border-line pb-2.5">
             <div className="flex flex-col gap-0.5">
               <h1 className="type-title text-text-1">Strata</h1>
               <p className="type-body-sm text-text-2">
@@ -572,7 +577,7 @@ export default function App() {
               />
 
               {/* Main graph + inspector workspace */}
-              <main className="strata-workspace grid grid-cols-1 items-stretch gap-4 lg:grid-cols-12">
+              <main className="strata-workspace grid min-h-0 flex-1 grid-cols-1 items-stretch gap-3 lg:grid-cols-12">
                 <div className="flex min-h-0 min-w-0 flex-col lg:col-span-8">
                   <GraphView
                     nodes={graph?.nodes ?? []}

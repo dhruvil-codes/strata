@@ -146,7 +146,7 @@ export function TimeSlider({ timeline, at, mode, onAtChange, onModeChange }: Tim
         </FrameActions>
       </FrameHeader>
 
-      <FrameBody className="flex flex-col gap-3">
+      <FrameBody className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
             <SegmentedControl
@@ -181,7 +181,7 @@ export function TimeSlider({ timeline, at, mode, onAtChange, onModeChange }: Tim
         </div>
 
         {count > 1 ? (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-1.5">
             <Slider
               aria-label="Scrub memory timeline"
               min={0}

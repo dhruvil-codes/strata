@@ -513,7 +513,7 @@ export function GraphView({
   );
 
   return (
-    <Frame aria-label="Memory provenance graph" className="flex h-full min-h-128 flex-1 flex-col">
+    <Frame aria-label="Memory provenance graph" className="flex h-full min-h-0 flex-1 flex-col">
       <FrameHeader>
         <FrameTitle>Memory graph</FrameTitle>
         <FrameValue meta>
@@ -577,9 +577,9 @@ export function GraphView({
             </div>
           ) : null}
         </div>
-        <div ref={containerRef} className="relative min-h-96 flex-1 overflow-hidden bg-page">
+        <div ref={containerRef} className="relative min-h-72 flex-1 overflow-hidden bg-page lg:min-h-0">
           {nodes.length === 0 ? (
-            <div className="flex h-full min-h-96 items-center justify-center p-6">
+            <div className="flex h-full min-h-72 items-center justify-center p-6 lg:min-h-0">
               {hasAnyMemories ? (
                 <Empty variant="plain" reason="empty">
                   <EmptyIcon />

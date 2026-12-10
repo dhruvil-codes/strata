@@ -1,9 +1,9 @@
 @import "tailwindcss";
 
 @media (min-width: 1024px) {
-  .strata-workspace {
-    height: calc(100dvh - 236px);
-    min-height: 540px;
+  .strata-shell-debugger {
+    height: 100dvh;
+    overflow: hidden;
   }
 }
 
