@@ -34,7 +34,7 @@ The graph stores five node labels (`Entity`, `Episode`, `Fact`, `Decision`, `Rev
 **One-command install into any project** (Python 3.11+, no Node.js required; the Web UI is pre-bundled inside the package):
 
 ```bash
-pip install "git+https://github.com/dhruvil-codes/strata.git" && strata install && strata
+pip install strata-graph && strata install && strata
 ```
 
 `strata install` creates `./strata.rl`, writes `SKILL.md`, and registers the `strata mcp` server for detected coding agents (Claude Code, Cursor, Windsurf, Gemini CLI, Codex, and Antigravity).

@@ -41,7 +41,7 @@ interface ComparisonRow {
 }
 
 const INSTALL_COMMANDS: Record<InstallMethod, string> = {
-  pip: 'pip install "git+https://github.com/dhruvil-codes/strata.git" && strata install',
+  pip: 'pip install strata-graph && strata install',
   git: 'git clone https://github.com/dhruvil-codes/strata.git && cd strata && pip install -e . && strata --db ./demo/strata.rl',
 };
 
