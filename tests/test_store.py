@@ -558,3 +558,59 @@ def test_recall_pushes_query_and_limit_into_cypher(tmp_path: Path) -> None:
         assert briefing["counts"]["facts_active"] == 3
         assert "PaymentService" in briefing["markdown"]
         assert "OAuth2" in briefing["markdown"]
+
+
+def test_slots_are_scoped_per_entity_and_quarantine_is_idempotent(tmp_path: Path) -> None:
+    db = tmp_path / "scoped_slots.rl"
+    with StrataStore(db) as store:
+        a1 = store.remember(
+            entity="ServiceA",
+            slot="auth_mode",
+            text="ServiceA uses OAuth2",
+            tool="Read",
+            source="docs/a.md",
+            recorded_at="2026-12-01T09:00:00Z",
+        )
+        b1 = store.remember(
+            entity="ServiceB",
+            slot="auth_mode",
+            text="ServiceB uses mTLS",
+            tool="Read",
+            source="docs/b.md",
+            recorded_at="2026-12-01T10:00:00Z",
+        )
+        # Same slot name on different entities must not supersede each other.
+        assert b1["superseded_fact_id"] is None
+        a_facts = store.recall(entity="ServiceA")
+        b_facts = store.recall(entity="ServiceB")
+        assert len(a_facts) == 1 and a_facts[0]["id"] == a1["fact_id"]
+        assert len(b_facts) == 1 and b_facts[0]["id"] == b1["fact_id"]
+
+        # Re-quarantining the same episode is idempotent and does not duplicate Review nodes.
+        q1 = store.quarantine(b1["episode_id"], reason="stale b doc")
+        assert q1["quarantined_facts"] == [b1["fact_id"]]
+        q2 = store.quarantine(b1["episode_id"], reason="stale b doc again")
+        assert q2["quarantined_facts"] == []
+        assert q2["review_id"] == q1["review_id"]
+        snap = store.graph_as_of()
+        assert snap["counts"]["reviews"] == 1
+        assert len(store.recall(entity="ServiceA")) == 1
+
+
+def test_stem_ranking_prefers_exact_match_over_prefix_stem(tmp_path: Path) -> None:
+    db = tmp_path / "stem_rank.rl"
+    with StrataStore(db) as store:
+        store.remember(
+            entity="Docs",
+            slot="docs/bio",
+            text="Author bio for documentation contributors",
+            recorded_at="2026-12-02T10:00:00Z",
+        )
+        store.remember(
+            entity="PaymentService",
+            slot="paymentservice/authentication",
+            text="Handles OAuth2 authentication tokens",
+            recorded_at="2026-12-01T10:00:00Z",
+        )
+        ranked = store.recall(query="authentication", limit=5)
+        assert ranked[0]["slot"] == "paymentservice/authentication"

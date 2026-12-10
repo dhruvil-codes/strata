@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import socket
+import subprocess
+import sys
 import threading
 import time
 
@@ -18,6 +21,7 @@ from demo.capture_session import build_demo_store
 from strata.api import create_app
 from strata.cli import app as cli_app
 from strata.mcp_server import StrataProxyClient, create_mcp_server
+from strata.store import StrataStore
 
 
 def _free_port() -> int:
@@ -860,12 +864,15 @@ def test_default_proxy_follows_running_server_and_bundled_ui_exists(
 
     assert (_default_ui_dist() / "index.html").is_file()
 
-    # Default MCP proxy (no explicit db_path) should follow a running server even if
-    # that server has a different .rl file active (e.g. demo/strata.rl or UI Switch .rl).
-    demo_db = tmp_path / "demo.rl"
+    # Default MCP/CLI proxy only proxies to a running server serving the SAME project's .rl file.
+    project_a = tmp_path / "proj_a"
+    project_b = tmp_path / "proj_b"
+    project_a.mkdir()
+    project_b.mkdir()
+    db_a = project_a / "strata.rl"
     port = _free_port()
     base_url = f"http://127.0.0.1:{port}"
-    fastapi_app = create_app(db_path=demo_db)
+    fastapi_app = create_app(db_path=db_a)
     config = uvicorn.Config(fastapi_app, host="127.0.0.1", port=port, log_level="error")
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, daemon=True)
@@ -879,18 +886,28 @@ def test_default_proxy_follows_running_server_and_bundled_ui_exists(
             except Exception:
                 time.sleep(0.05)
 
-        monkeypatch.chdir(tmp_path)
+        # DNS rebinding guard rejects non-loopback Host headers.
+        rebind = httpx.get(f"{base_url}/api/health", headers={"Host": "attacker.example"}, timeout=2.0)
+        assert rebind.status_code == 400
+
         monkeypatch.delenv("STRATA_DB", raising=False)
         monkeypatch.delenv("STRATA_URL", raising=False)
-        proxy = StrataProxyClient()
-        proxy.server_url = base_url  # point default probe to ephemeral test server
-        assert proxy.active_server_url() == base_url
 
-        # Explicit --db pointing elsewhere still bypasses the mismatched server.
-        other_db = tmp_path / "other.rl"
-        explicit_proxy = StrataProxyClient(db_path=other_db)
-        explicit_proxy.server_url = base_url
-        assert explicit_proxy.active_server_url() is None
+        # Same project directory -> proxies cleanly to the running server.
+        monkeypatch.chdir(project_a)
+        same_proxy = StrataProxyClient()
+        same_proxy.server_url = base_url
+        assert same_proxy.active_server_url() == base_url
+
+        # Different project directory -> does NOT cross-contaminate into proj_a's server.
+        monkeypatch.chdir(project_b)
+        other_proj_proxy = StrataProxyClient()
+        other_proj_proxy.server_url = base_url
+        assert other_proj_proxy.active_server_url() is None
+
+        # Explicit --url still proxies intentionally.
+        explicit_url_proxy = StrataProxyClient(server_url=base_url)
+        assert explicit_url_proxy.active_server_url() == base_url
     finally:
         server.should_exit = True
         thread.join(timeout=5.0)
@@ -947,7 +964,39 @@ def test_claude_hooks_merged_and_context_hook_cli(
     settings2 = json.loads(settings_path.read_text(encoding="utf-8"))
     assert len(settings2["hooks"]["SessionStart"]) == 1
 
-    # `strata context --hook` is completely silent on an empty store.
-    empty_hook = runner.invoke(cli_app, ["context", "--hook", "--db", str(proj / "strata.rl")])
-    assert empty_hook.exit_code == 0
-    assert empty_hook.output.strip() == ""
+    # `strata context --hook` is silent on an uninitialized dir and does NOT create strata.rl.
+    uninit = tmp_path / "uninitialized_dir"
+    uninit.mkdir()
+    monkeypatch.chdir(uninit)
+    uninit_hook = runner.invoke(cli_app, ["context", "--hook", "--db", str(uninit / "strata.rl")])
+    assert uninit_hook.exit_code == 0
+    assert uninit_hook.output.strip() == ""
+    assert not (uninit / "strata.rl").exists()
+
+    # `strata context --hook` survives piped cp1252 stdout with Unicode arrows (→).
+    unicode_db = tmp_path / "unicode.rl"
+    with StrataStore(unicode_db) as s:
+        s.remember(
+            entity="AuthFlow",
+            slot="auth_flow",
+            text="Token exchange: code → JWT",
+            tool="Read",
+            source="docs/auth.md",
+        )
+    env = os.environ.copy()
+    repo_root = str(Path(__file__).resolve().parents[1])
+    env["PYTHONPATH"] = (
+        f"{repo_root}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else repo_root
+    )
+    env["PYTHONIOENCODING"] = "cp1252"
+    proc = subprocess.run(
+        [sys.executable, "-m", "strata", "context", "--hook", "--db", str(unicode_db)],
+        capture_output=True,
+        env=env,
+        timeout=30,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+    decoded = proc.stdout.decode("utf-8", errors="replace")
+    assert "AuthFlow" in decoded
+    assert "JWT" in decoded

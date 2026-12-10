@@ -23,8 +23,8 @@ const INSTALL_COMMAND = `$ strata install
 $ strata`;
 
 const AGENT_PROMPT_SNIPPET = `Before making changes, call strata_context (or strata_recall) to load verified project memory.
-Whenever you learn an architectural fact, constraint, or bug fix, save it with strata_remember.
-After shipping a non-trivial change, record why with strata_record_decision referencing the fact IDs you relied on.`;
+Save architectural facts, constraints, or bug fixes with strata_remember (or strata_remember_batch for multiple items + decisions).
+After shipping a non-trivial change, link it with strata_record_decision. If a memory turns out to be wrong, use strata_trace and strata_quarantine to roll it back.`;
 
 const MCP_CONFIG_SNIPPET = JSON.stringify(
   {
@@ -55,7 +55,7 @@ export function AgentModal({
 
         <DialogBody className="flex flex-col gap-4">
           <DialogDescription>
-            Connect Claude Code, Cursor, Gemini CLI, Codex, or Droid to this local memory file.
+            Connect Claude Code, Cursor, Windsurf, Gemini CLI, Codex, Antigravity, or Droid to this local memory file.
           </DialogDescription>
 
           <Tabs defaultValue="install">
@@ -90,8 +90,8 @@ export function AgentModal({
             <TabsContent value="cypher" className="flex flex-col gap-3 pt-3">
               <p className="type-body-sm text-text-2">
                 {cypherSource === 'trace'
-                  ? 'Live Relate Cypher query tracing this item and what it affected.'
-                  : 'Live Relate Cypher query backing the current timeline view.'}
+                  ? 'Parameterized Relate Cypher queries executed to trace this item and what it affected.'
+                  : 'Parameterized Relate Cypher queries executed to load this timeline view.'}
               </p>
               <CodeBlock
                 code={cypherUsed || '// No Cypher query loaded yet'}

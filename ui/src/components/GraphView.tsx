@@ -191,6 +191,8 @@ export function GraphView({
 }: GraphViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const fgRef = useRef<ForceGraphMethods<CanvasNode, CanvasLink> | undefined>(undefined);
+  const posCacheRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+  const lastStoreKeyRef = useRef<string>(storeKey);
   const [size, setSize] = useState({ width: 640, height: 520 });
   const [palette, setPalette] = useState<GraphPalette | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
@@ -250,14 +252,22 @@ export function GraphView({
   }, [handleZoomToFit]);
 
   const graphData = useMemo(() => {
+    if (lastStoreKeyRef.current !== storeKey) {
+      posCacheRef.current.clear();
+      lastStoreKeyRef.current = storeKey;
+    }
+    const cache = posCacheRef.current;
     const nodeIds = new Set(nodes.map((n) => n.id));
     return {
-      nodes: nodes.map((n) => ({ ...n })),
+      nodes: nodes.map((n) => {
+        const prev = cache.get(n.id);
+        return prev ? { ...n, x: prev.x, y: prev.y } : { ...n };
+      }),
       links: edges
         .filter((e) => nodeIds.has(e.source) && nodeIds.has(e.target))
         .map((e) => ({ ...e })),
     };
-  }, [nodes, edges]);
+  }, [nodes, edges, storeKey]);
 
   const hasTrace = Boolean(trace && trace.highlighted_node_ids.length > 0);
   const hasSearchHighlight = !hasTrace && searchMatchedIds !== null;
@@ -328,6 +338,9 @@ export function GraphView({
       if (!palette) return;
       const x = nodeObj.x ?? 0;
       const y = nodeObj.y ?? 0;
+      if (nodeObj.id && Number.isFinite(x) && Number.isFinite(y)) {
+        posCacheRef.current.set(String(nodeObj.id), { x, y });
+      }
       const visual = resolveNodeVisual(nodeObj, palette);
       const isSelected = nodeObj.id === selectedNodeId;
       const isHighlighted = highlightedNodes.has(nodeObj.id);

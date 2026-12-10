@@ -16,11 +16,13 @@ _STOP_WORDS = frozenset({
 })
 
 
-def _tokenize_query(query: str) -> list[str]:
-    """Extract normalized lowercase search terms (plus 4-char stems for longer words)."""
+def _tokenize_query_parts(query: str) -> tuple[list[str], list[str]]:
+    """Return (exact_terms, stem_terms) for multi-token Cypher recall and balanced ranking."""
     raw_words = [w.lower() for w in re.findall(r"[a-zA-Z0-9_./-]+", query)]
-    terms: list[str] = []
-    seen: set[str] = set()
+    exact_terms: list[str] = []
+    stem_terms: list[str] = []
+    seen_exact: set[str] = set()
+    seen_stems: set[str] = set()
     for word in raw_words:
         parts = [p for p in re.split(r"[_./-]+", word) if len(p) >= 2]
         candidates = [word] if len(word) >= 2 else []
@@ -28,15 +30,21 @@ def _tokenize_query(query: str) -> list[str]:
         for cand in candidates:
             if cand in _STOP_WORDS:
                 continue
-            if cand not in seen:
-                seen.add(cand)
-                terms.append(cand)
+            if cand not in seen_exact:
+                seen_exact.add(cand)
+                exact_terms.append(cand)
             if len(cand) >= 7:
                 stem = cand[:4]
-                if stem not in _STOP_WORDS and stem not in seen:
-                    seen.add(stem)
-                    terms.append(stem)
-    return terms
+                if stem not in _STOP_WORDS and stem not in seen_exact and stem not in seen_stems:
+                    seen_stems.add(stem)
+                    stem_terms.append(stem)
+    return exact_terms, stem_terms
+
+
+def _tokenize_query(query: str) -> list[str]:
+    """Extract normalized lowercase search terms (exact terms followed by 4-char stems)."""
+    exact_terms, stem_terms = _tokenize_query_parts(query)
+    return exact_terms + [s for s in stem_terms if s not in exact_terms]
 
 from strata.db_worker import RelateWorker
 
@@ -227,7 +235,8 @@ class StrataStore:
 
             superseded_rows = _rows(
                 conn,
-                "MATCH (old:Fact {slot: $slot}), (new:Fact {id: $fact_id}) "
+                "MATCH (old:Fact {slot: $slot})-[:ABOUT]->(:Entity {key: $entity_key}), "
+                "(new:Fact {id: $fact_id}) "
                 "WHERE old.id <> $fact_id AND old.closedAt IS NULL AND old.status = 'active' "
                 "SET old.validTo = datetime($valid_from), "
                 "    old.closedAt = datetime($recorded_at), "
@@ -236,6 +245,7 @@ class StrataStore:
                 "RETURN old.id AS superseded_id",
                 {
                     "slot": slot_key,
+                    "entity_key": entity_key,
                     "fact_id": fact_id,
                     "valid_from": val_ts,
                     "recorded_at": rec_ts,
@@ -493,7 +503,8 @@ class StrataStore:
 
                 superseded_rows = _rows(
                     conn,
-                    "MATCH (old:Fact {slot: $slot}), (new:Fact {id: $fact_id}) "
+                    "MATCH (old:Fact {slot: $slot})-[:ABOUT]->(:Entity {key: $entity_key}), "
+                    "(new:Fact {id: $fact_id}) "
                     "WHERE old.id <> $fact_id AND old.closedAt IS NULL AND old.status = 'active' "
                     "SET old.validTo = datetime($valid_from), "
                     "    old.closedAt = datetime($recorded_at), "
@@ -502,6 +513,7 @@ class StrataStore:
                     "RETURN old.id AS superseded_id",
                     {
                         "slot": item["slot"],
+                        "entity_key": item["entity_key"],
                         "fact_id": fact_id,
                         "valid_from": item["valid_from"],
                         "recorded_at": item["recorded_at"],
@@ -702,7 +714,8 @@ class StrataStore:
         else:
             entity_match = ""
 
-        terms = _tokenize_query(q) if q else []
+        exact_terms, stem_terms = _tokenize_query_parts(q) if q else ([], [])
+        terms = exact_terms + [s for s in stem_terms if s not in exact_terms]
         use_multi_term = len(terms) > 1
         q_filter_clause = ""
         if q:
@@ -813,13 +826,20 @@ class StrataStore:
                         score += 10.0
                     if q_lower in ent_l:
                         score += 6.0
-                    for term in terms:
+                    for term in exact_terms:
                         if term in text_l:
-                            score += 3.0
+                            score += 4.0
                         if term in slot_l:
-                            score += 2.5
+                            score += 3.5
                         if term in ent_l:
-                            score += 2.0
+                            score += 2.5
+                    for stem in stem_terms:
+                        if stem in text_l:
+                            score += 1.0
+                        if stem in slot_l:
+                            score += 0.75
+                        if stem in ent_l:
+                            score += 0.5
 
                 scored.append((score, -idx, fact_obj))
 
@@ -975,28 +995,31 @@ class StrataStore:
 
         if at_ts is None:
             cypher_used = (
-                "MATCH (n) WHERE n:Entity OR n:Episode OR n:Fact OR n:Decision OR n:Review "
-                "OPTIONAL MATCH (n)-[r]->(m) RETURN n, r, m"
+                "-- Executed Relate Cypher (live snapshot)\n"
+                "MATCH (e:Entity) RETURN e.key, e.name, e.kind;\n"
+                "MATCH (ep:Episode) RETURN ep.id, ep.session, ep.kind, ep.tool, ep.source, ep.at, ep.text;\n"
+                "MATCH (f:Fact) RETURN f.id, f.slot, f.text, f.status, f.validFrom, f.validTo, f.recordedAt, f.closedAt;\n"
+                "MATCH (d:Decision) RETURN d.id, d.summary, d.at, d.status;\n"
+                "MATCH (r:Review) RETURN r.id, r.by, r.at, r.reason;"
             )
         elif mode == "belief":
             cypher_used = (
-                f"MATCH (f:Fact) WHERE f.recordedAt <= datetime('{at_ts}') "
-                "OPTIONAL MATCH (f)-[:FROM]->(ep:Episode) "
-                "OPTIONAL MATCH (f)-[:ABOUT]->(e:Entity) "
-                f"OPTIONAL MATCH (d:Decision)-[:BASED_ON]->(f) WHERE d.at <= datetime('{at_ts}') "
-                f"OPTIONAL MATCH (rev:Review)-[:REJECTS]->(f) WHERE rev.at <= datetime('{at_ts}') "
-                "RETURN e, ep, f, d, rev"
+                f"-- Executed Relate Cypher (mode='belief', $at='{at_ts}')\n"
+                "MATCH (f:Fact) WHERE f.recordedAt <= datetime($at)\n"
+                "RETURN f.id, f.slot, f.text, f.status, f.validFrom, f.validTo, f.recordedAt, f.closedAt;\n"
+                "MATCH (ep:Episode) WHERE ep.at <= datetime($at) RETURN ep.id, ep.tool, ep.source, ep.at;\n"
+                "MATCH (d:Decision) WHERE d.at <= datetime($at) RETURN d.id, d.summary, d.at, d.status;\n"
+                "MATCH (r:Review) WHERE r.at <= datetime($at) RETURN r.id, r.by, r.at, r.reason;"
             )
         else:
             cypher_used = (
-                f"MATCH (f:Fact) WHERE f.status <> 'quarantined' "
-                f"AND f.validFrom <= datetime('{at_ts}') "
-                f"AND (f.validTo IS NULL OR f.validTo > datetime('{at_ts}')) "
-                "OPTIONAL MATCH (f)-[:FROM]->(ep:Episode) "
-                "OPTIONAL MATCH (f)-[:ABOUT]->(e:Entity) "
-                f"OPTIONAL MATCH (d:Decision)-[:BASED_ON]->(f) "
-                f"WHERE d.status <> 'poisoned' AND d.at <= datetime('{at_ts}') "
-                "RETURN e, ep, f, d"
+                f"-- Executed Relate Cypher (mode='truth', $at='{at_ts}')\n"
+                "MATCH (f:Fact) WHERE f.status <> 'quarantined'\n"
+                "  AND f.validFrom <= datetime($at)\n"
+                "  AND (f.validTo IS NULL OR f.validTo > datetime($at))\n"
+                "RETURN f.id, f.slot, f.text, f.status, f.validFrom, f.validTo, f.recordedAt, f.closedAt;\n"
+                "MATCH (d:Decision) WHERE d.status <> 'poisoned' AND d.at <= datetime($at)\n"
+                "RETURN d.id, d.summary, d.at, d.status;"
             )
 
         def _load_snapshot(conn: Any) -> dict[str, Any]:
@@ -1738,12 +1761,17 @@ class StrataStore:
         now_ts = utc_now_iso()
         rev_id = f"rev_{uuid.uuid4().hex[:8]}"
         cypher_used = (
-            "CREATE (r:Review {id: $rev_id, by: $by, at: datetime($now), reason: $reason}) "
-            "WITH r MATCH (f:Fact)-[:FROM]->(ep:Episode {id: $ep_id}) "
-            "MERGE (r)-[:REJECTS]->(f) "
-            "SET f.status = 'quarantined', f.closedAt = coalesce(f.closedAt, datetime($now)) "
-            "WITH ep MATCH (d:Decision)-[:BASED_ON]->(f2:Fact)-[:FROM]->(ep) "
-            "SET d.status = 'poisoned'"
+            "-- Executed Relate Cypher (atomic quarantine & rollback transaction)\n"
+            "CREATE (r:Review {id: $rev_id, by: $by, at: datetime($now), reason: $reason});\n"
+            "MATCH (r:Review {id: $rev_id}), (f:Fact)-[:FROM]->(ep:Episode {id: $ep_id})\n"
+            "WHERE f.status <> 'quarantined'\n"
+            "MERGE (r)-[:REJECTS]->(f)\n"
+            "SET f.status = 'quarantined', f.closedAt = coalesce(f.closedAt, datetime($now));\n"
+            "MATCH (d:Decision)-[:BASED_ON]->(f:Fact)-[:FROM]->(ep:Episode {id: $ep_id})\n"
+            "SET d.status = 'poisoned';\n"
+            "MATCH p = (f:Fact {id: $fid})-[:SUPERSEDES*1..10]->(prev:Fact)\n"
+            "WHERE prev.status <> 'quarantined'\n"
+            "SET prev.status = 'active', prev.closedAt = null, prev.validTo = null;"
         )
 
         def _op(conn: Any) -> dict[str, Any]:
@@ -1764,6 +1792,30 @@ class StrataStore:
                     raise LookupError(f"Episode or Fact not found: {target}")
                 episode_id = fact_ep[0]["ep_id"]
 
+            # Idempotency check: if every fact from this Episode is already quarantined, skip creating a duplicate Review.
+            pending_facts = _rows(
+                conn,
+                "MATCH (f:Fact)-[:FROM]->(ep:Episode {id: $ep_id}) "
+                "WHERE f.status <> 'quarantined' "
+                "RETURN f.id AS fact_id",
+                {"ep_id": episode_id},
+            )
+            if not pending_facts:
+                existing_rev = _rows(
+                    conn,
+                    "MATCH (r:Review)-[:REJECTS]->(f:Fact)-[:FROM]->(ep:Episode {id: $ep_id}) "
+                    "RETURN r.id AS review_id ORDER BY r.at DESC LIMIT 1",
+                    {"ep_id": episode_id},
+                )
+                return {
+                    "review_id": existing_rev[0]["review_id"] if existing_rev else rev_id,
+                    "episode_id": episode_id,
+                    "quarantined_facts": [],
+                    "poisoned_decisions": [],
+                    "restored_facts": [],
+                    "cypher_used": cypher_used,
+                }
+
             conn.execute(
                 "CREATE (r:Review {id: $rev_id, by: $by, at: datetime($now), reason: $reason})",
                 {
@@ -1777,40 +1829,54 @@ class StrataStore:
             q_facts = _rows(
                 conn,
                 "MATCH (r:Review {id: $rev_id}), (f:Fact)-[:FROM]->(ep:Episode {id: $ep_id}) "
+                "WHERE f.status <> 'quarantined' "
+                "OPTIONAL MATCH (f)-[:ABOUT]->(e:Entity) "
                 "MERGE (r)-[:REJECTS]->(f) "
                 "SET f.status = 'quarantined', f.closedAt = coalesce(f.closedAt, datetime($now)) "
-                "RETURN f.id AS fact_id, f.slot AS slot",
+                "RETURN DISTINCT f.id AS fact_id, f.slot AS slot, e.key AS entity_key",
                 {"rev_id": rev_id, "ep_id": episode_id, "now": now_ts},
             )
 
             p_decs = _rows(
                 conn,
                 "MATCH (d:Decision)-[:BASED_ON]->(f:Fact)-[:FROM]->(ep:Episode {id: $ep_id}) "
+                "WHERE d.status <> 'poisoned' "
                 "SET d.status = 'poisoned' "
                 "RETURN DISTINCT d.id AS decision_id",
                 {"ep_id": episode_id},
             )
 
             restored_ids: list[str] = []
-            seen_slots: set[str] = set()
+            seen_slots: set[tuple[str | None, str]] = set()
             for row in q_facts:
                 fid = row["fact_id"]
                 slot = row["slot"]
-                if slot in seen_slots:
+                entity_key = row.get("entity_key")
+                slot_scope = (entity_key, slot)
+                if slot_scope in seen_slots:
                     continue
-                seen_slots.add(slot)
+                seen_slots.add(slot_scope)
 
-                active_in_slot = _rows(
-                    conn,
-                    "MATCH (a:Fact {slot: $slot}) "
-                    "WHERE a.status = 'active' AND a.closedAt IS NULL "
-                    "RETURN a.id AS id LIMIT 1",
-                    {"slot": slot},
-                )
+                if entity_key:
+                    active_in_slot = _rows(
+                        conn,
+                        "MATCH (a:Fact {slot: $slot})-[:ABOUT]->(:Entity {key: $entity_key}) "
+                        "WHERE a.status = 'active' AND a.closedAt IS NULL "
+                        "RETURN a.id AS id LIMIT 1",
+                        {"slot": slot, "entity_key": entity_key},
+                    )
+                else:
+                    active_in_slot = _rows(
+                        conn,
+                        "MATCH (a:Fact {slot: $slot}) "
+                        "WHERE a.status = 'active' AND a.closedAt IS NULL "
+                        "RETURN a.id AS id LIMIT 1",
+                        {"slot": slot},
+                    )
                 if active_in_slot:
                     continue
 
-                # Walk SUPERSEDES from any quarantined fact in this slot to find the nearest
+                # Walk SUPERSEDES from any quarantined fact in this (entity, slot) to find the nearest
                 # non-quarantined predecessor while preserving the single-active-slot invariant.
                 prev_rows = _rows(
                     conn,

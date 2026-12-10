@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 import os
 from pathlib import Path
 import threading
@@ -180,6 +181,17 @@ def create_app(
     app.state.db_path = resolved_db
     app.state.owns_store = initial_owns_store
     app.state.store_lock = store_lock
+
+    allowed_hosts = {"127.0.0.1", "localhost", "::1", "testserver"}
+
+    @app.middleware("http")
+    async def _loopback_host_guard(request: Request, call_next: Any) -> Any:
+        if os.getenv("STRATA_ALLOW_REMOTE_OPEN") != "1":
+            raw_host = request.headers.get("host", "")
+            hostname = urlsplit(f"//{raw_host}").hostname if raw_host else ""
+            if hostname and hostname.lower() not in allowed_hosts:
+                return JSONResponse(status_code=400, content={"detail": "Invalid Host header"})
+        return await call_next(request)
 
     app.add_middleware(
         CORSMiddleware,

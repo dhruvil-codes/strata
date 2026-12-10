@@ -1,4 +1,4 @@
-import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { type CSSProperties, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Checkmark, Close, Icon } from '@/components/sodium/icon';
 import { Button } from '@/components/sodium/ui/button';
 
@@ -67,7 +67,7 @@ interface OnboardingTourProps {
 }
 
 const CARD_WIDTH = 368;
-const CARD_ESTIMATED_HEIGHT = 216;
+const CARD_ESTIMATED_HEIGHT = 264;
 const PAD = 6;
 const GAP = 14;
 const VIEWPORT_MARGIN = 12;
@@ -137,6 +137,7 @@ export function OnboardingTour({
 }: OnboardingTourProps) {
   const [stepIndex, setStepIndex] = useState(0);
   const [targetRect, setTargetRect] = useState<RectBox | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
 
   const step = TOUR_STEPS[stepIndex] ?? TOUR_STEPS[0];
   const isFirst = stepIndex === 0;
@@ -167,14 +168,22 @@ export function OnboardingTour({
   useLayoutEffect(() => {
     if (!open) return;
     measureTarget();
+    const frameId = window.requestAnimationFrame(measureTarget);
     const onChange = () => measureTarget();
     window.addEventListener('resize', onChange);
     window.addEventListener('scroll', onChange, true);
     return () => {
+      window.cancelAnimationFrame(frameId);
       window.removeEventListener('resize', onChange);
       window.removeEventListener('scroll', onChange, true);
     };
-  }, [open, measureTarget]);
+  }, [open, measureTarget, hasAnyMemories]);
+
+  useEffect(() => {
+    if (open && targetRect) {
+      cardRef.current?.focus();
+    }
+  }, [open, stepIndex, targetRect]);
 
   const finishTour = useCallback(() => {
     try {
@@ -231,6 +240,8 @@ export function OnboardingTour({
       <div className="strata-tour-spotlight" style={spotlightVars} />
 
       <div
+        ref={cardRef}
+        tabIndex={-1}
         className="strata-tour-card flex flex-col"
         style={cardVars}
         onClick={(e) => e.stopPropagation()}

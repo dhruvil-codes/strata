@@ -463,6 +463,17 @@ def _run_server(
     uvicorn.run(fastapi_app, host=host, port=port)
 
 
+def _ensure_utf8_stdio() -> None:
+    """Prevent Windows cp1252 pipe crashes on Unicode glyphs (✓, →) in CLI and hook output."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
 @app.callback(invoke_without_command=True)
 def main(
     ctx: typer.Context,
@@ -472,6 +483,7 @@ def main(
     no_open: bool = typer.Option(False, "--no-open", help="Do not open the browser automatically."),
 ) -> None:
     """Start the Strata web UI + REST API when invoked without a subcommand."""
+    _ensure_utf8_stdio()
     if ctx.invoked_subcommand is None:
         _run_server(db=db, host=host, port=port, open_browser=not no_open)
 
@@ -615,8 +627,13 @@ def context_cmd(
     ),
 ) -> None:
     """Print a concise project memory briefing for coding agents and session hooks."""
+    _ensure_utf8_stdio()
     try:
-        result = _client(db, url).context(query=query, entity=entity, limit=limit)
+        client = _client(db, url)
+        # In hook mode, never create an empty ./strata.rl file in an uninitialized directory.
+        if hook and client.active_server_url() is None and not client.db_path.is_file():
+            return
+        result = client.context(query=query, entity=entity, limit=limit)
         if as_json:
             _emit_json(result)
             return

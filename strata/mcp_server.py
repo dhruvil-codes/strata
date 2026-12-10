@@ -5,6 +5,11 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from typing import Any
+
+try:
+    from typing_extensions import TypedDict
+except ImportError:
+    from typing import TypedDict
 from urllib.parse import quote
 
 import httpx
@@ -48,17 +53,21 @@ class StrataProxyClient:
         self.request_timeout = request_timeout
 
     def active_server_url(self) -> str | None:
-        """Return server_url if a compatible `strata serve` process is reachable."""
+        """Return server_url if a compatible `strata serve` process serves this same .rl store."""
         try:
             with httpx.Client(timeout=self.probe_timeout) as client:
                 resp = client.get(f"{self.server_url}/api/health")
                 if resp.status_code != 200:
                     return None
                 data = resp.json()
-                if self.url_explicit or not self.db_explicit:
+                if self.url_explicit:
                     return self.server_url
                 remote_db = data.get("db_path")
-                if remote_db and Path(remote_db).expanduser().resolve() == self.db_path:
+                if not remote_db:
+                    return None
+                remote_norm = os.path.normcase(str(Path(remote_db).expanduser().resolve()))
+                local_norm = os.path.normcase(str(self.db_path))
+                if remote_norm == local_norm:
                     return self.server_url
                 return None
         except Exception:
@@ -318,11 +327,32 @@ class StrataProxyClient:
         }
 
 
+class BatchFactItem(TypedDict, total=False):
+    entity: str
+    slot: str
+    text: str
+    ref: str
+    tool: str
+    source: str
+    kind: str
+    valid_from: str
+    recorded_at: str
+    entity_kind: str
+
+
+class BatchDecisionItem(TypedDict, total=False):
+    summary: str
+    fact_ids: list[str]
+    fact_refs: list[str]
+    fact_slots: list[str]
+    at: str
+
+
 def create_mcp_server(
     db_path: str | Path | None = None,
     server_url: str | None = None,
 ) -> FastMCP:
-    """Create and configure the Strata FastMCP/MCPServer with all 6 memory tools."""
+    """Create and configure the Strata FastMCP/MCPServer with all 7 memory tools."""
     mcp_server = FastMCP("strata")
     client = StrataProxyClient(db_path=db_path, server_url=server_url)
 
@@ -335,7 +365,7 @@ def create_mcp_server(
         source: str = "session",
         valid_from: str | None = None,
     ) -> dict[str, Any]:
-        """Record a project fact with provenance and supersede any prior active fact in the same slot."""
+        """Record a project fact with provenance and supersede any prior active fact for the same entity and slot."""
         return client.remember(
             entity=entity,
             slot=slot,
@@ -347,17 +377,17 @@ def create_mcp_server(
 
     @mcp_server.tool()
     def strata_remember_batch(
-        facts: list[dict[str, Any]],
-        decisions: list[dict[str, Any]] | None = None,
+        facts: list[BatchFactItem],
+        decisions: list[BatchDecisionItem] | None = None,
         session: str = "default",
         tool: str = "agent",
         source: str = "session",
         kind: str = "tool_call",
     ) -> dict[str, Any]:
-        """Record multiple project facts and optional linked decisions in one atomic transaction."""
+        """Record multiple project facts ({entity, slot, text, ref?}) and linked decisions ({summary, fact_ids?/fact_refs?/fact_slots?}) in one atomic transaction."""
         return client.remember_batch(
-            facts=facts,
-            decisions=decisions,
+            facts=[dict(item) for item in facts],
+            decisions=[dict(item) for item in decisions] if decisions is not None else None,
             session=session,
             tool=tool,
             source=source,
@@ -397,7 +427,7 @@ def create_mcp_server(
 
     @mcp_server.tool()
     def strata_quarantine(target_id: str, reason: str) -> dict[str, Any]:
-        """Quarantine a bad Episode or Fact, flag poisoned Decisions, and restore the prior valid Fact."""
+        """Quarantine a bad Episode (or a Fact's entire source Episode), flag dependent Decisions for review, and restore prior valid Facts."""
         return client.quarantine(target_id=target_id, reason=reason, by="agent")
 
     return mcp_server

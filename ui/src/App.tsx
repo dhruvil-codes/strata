@@ -262,6 +262,7 @@ export default function App() {
     try {
       const result = await postQuarantine({ target_id: targetId, reason, by: 'human' });
       setQuarantineResult(result);
+      setAt(null);
       setRefreshTick((t) => t + 1);
     } catch (err) {
       setQuarantineError(err instanceof Error ? err.message : 'Could not undo memory');
@@ -274,7 +275,7 @@ export default function App() {
     setHealth((prev) => ({
       status: result.status,
       db_path: result.db_path,
-      version: prev?.version ?? '0.2.0',
+      version: prev?.version ?? '0.2.1',
       available_stores: result.available_stores,
     }));
     setAt(null);

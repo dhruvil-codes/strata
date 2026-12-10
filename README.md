@@ -52,9 +52,9 @@ strata --db ./demo/strata.rl
 Open `http://127.0.0.1:8765` (it opens directly on the live graph) and walk through the bitemporal timeline:
 1. Scrub to **Nov 28** and toggle **What agent thought** vs. **What was actually true** to see CheckoutAPI's backdated retry policy before the agent read `docs/checkout.md` on Day 1.
 2. Scrub to **Day 2 / Day 3** to see an outdated 2023 blog post (`FetchUrl`) replace PaymentService's OAuth2 docs and break two downstream decisions.
-3. Click the Day 2 `FetchUrl` source and hit **Block & restore** to flag both broken decisions for review and automatically restore Day 1 OAuth2 in one Relate transaction.
+3. Click the Day 2 `FetchUrl` source and hit **Block & restore** (Strata jumps back to **Latest**, flags both broken decisions for review, and restores Day 1 OAuth2 in one Relate transaction).
 
-Regenerate `./demo/strata.rl` from scratch:
+Reset or regenerate `./demo/strata.rl` cleanly at any time (`git checkout demo/strata.rl` or rebuild from scratch):
 
 ```bash
 python -m demo.capture_session
