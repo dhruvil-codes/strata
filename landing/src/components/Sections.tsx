@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { CopyCommandButton } from './CopyCommandButton';
+import { AGENT_NAMES as AGENTS, AgentLogo } from './AgentLogo';
 import { Reveal, SectionHead } from './Reveal';
-
-const AGENTS = ['Claude Code', 'Cursor', 'Windsurf', 'Codex', 'Gemini CLI', 'Antigravity'] as const;
 
 function hub(on: readonly string[]) {
   if (on.length === 0) return `  (no agents on)
@@ -48,7 +47,10 @@ export function AgentsSection() {
                   onClick={() => setOn((s) => ({ ...s, [a]: !s[a] }))}
                   className="tx-press flex w-full items-center justify-between px-4 py-2.5 text-left hover:bg-hover"
                 >
-                  <span className={`type-body-sm ${on[a] ? 'text-text-1' : 'text-text-3'}`}>{a}</span>
+                  <span className={`inline-flex items-center gap-2.5 type-body-sm transition-colors ${on[a] ? 'text-text-1' : 'text-text-3'}`}>
+                    <AgentLogo name={a} size={16} color={!!on[a]} />
+                    {a}
+                  </span>
                   <span aria-hidden="true" className="tx-switch" data-on={!!on[a]} />
                 </button>
               ))}

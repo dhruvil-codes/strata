@@ -31,3 +31,4 @@ landing/dist/
 .DS_Store
 *.log
 *.tsbuildinfo
+landing/.shots/

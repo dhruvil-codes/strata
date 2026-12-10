@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, Moon, Sun } from 'lucide-react';
+import { AGENT_NAMES, AgentLogo } from './components/AgentLogo';
 import { CopyCommandButton } from './components/CopyCommandButton';
 import { HeroShowcase } from './components/HeroShowcase';
 import { Reveal, SectionHead } from './components/Reveal';
@@ -8,8 +9,6 @@ import { TimeTravelDemo } from './components/TimeTravelDemo';
 
 const GITHUB_URL = 'https://github.com/dhruvil-codes/strata';
 const PYPI_URL = 'https://pypi.org/project/strata-graph/';
-
-const AGENTS = ['CLAUDE CODE', 'CURSOR', 'WINDSURF', 'CODEX', 'GEMINI CLI', 'ANTIGRAVITY'];
 
 const NAV = [
   ['Debugger', '#debugger'],
@@ -112,11 +111,12 @@ export default function App() {
         </section>
 
         <section aria-label="Works with" className="border-y border-line py-5">
-          <div className="flex flex-wrap items-center justify-center gap-x-8 gap-y-2">
+          <div className="flex flex-wrap items-center justify-center gap-x-8 gap-y-3">
             <span className="type-micro text-text-3">WORKS WITH</span>
-            {AGENTS.map((a) => (
-              <span key={a} className="type-label-sm text-text-2 transition-colors hover:text-text-1">
-                {a}
+            {AGENT_NAMES.map((a) => (
+              <span key={a} className="group inline-flex items-center gap-2 text-text-2 transition-colors hover:text-text-1">
+                <AgentLogo name={a} size={18} hoverColor />
+                <span className="type-body-sm">{a}</span>
               </span>
             ))}
           </div>
