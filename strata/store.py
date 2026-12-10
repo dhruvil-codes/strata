@@ -370,14 +370,16 @@ class StrataStore:
             if not isinstance(raw_fact_slots, list):
                 raise ValueError(f"decisions[{idx}].fact_slots must be a list")
 
+            dec_entity = str(raw.get("entity") or "").strip()
             normalized_decisions.append(
                 {
                     "summary": summary,
                     "at": dec_at,
+                    "entity_key": dec_entity.lower() if dec_entity else None,
                     "fact_ids": [str(f).strip() for f in raw_fact_ids if f and str(f).strip()],
                     "fact_refs": [str(r).strip() for r in raw_fact_refs if r and str(r).strip()],
                     "fact_slots": [
-                        str(s).strip().lower() for s in raw_fact_slots if s and str(s).strip()
+                        str(s).strip() for s in raw_fact_slots if s and str(s).strip()
                     ],
                 }
             )
@@ -387,6 +389,7 @@ class StrataStore:
             created_episodes: set[str] = set()
             ref_to_fact_id: dict[str, str] = {}
             slot_to_latest_fact_id: dict[str, str] = {}
+            entity_slot_to_latest_fact_id: dict[tuple[str, str], str] = {}
             fact_results: list[dict[str, Any]] = []
             superseded_count = 0
 
@@ -524,6 +527,7 @@ class StrataStore:
                     superseded_count += 1
 
                 slot_to_latest_fact_id[item["slot"]] = fact_id
+                entity_slot_to_latest_fact_id[(item["entity_key"], item["slot"])] = fact_id
                 if item["ref"] is not None:
                     ref_to_fact_id[item["ref"]] = fact_id
 
@@ -545,8 +549,31 @@ class StrataStore:
                     if ref not in ref_to_fact_id:
                         raise LookupError(f"Unknown batch fact_ref: {ref!r}")
                     resolved_ids.append(ref_to_fact_id[ref])
-                for slot in dec["fact_slots"]:
-                    if slot in slot_to_latest_fact_id:
+                for raw_slot in dec["fact_slots"]:
+                    if "::" in raw_slot:
+                        ent_part, slot_part = raw_slot.split("::", 1)
+                        scoped_entity_key: str | None = ent_part.strip().lower()
+                        slot = slot_part.strip().lower()
+                    else:
+                        scoped_entity_key = dec["entity_key"]
+                        slot = raw_slot.lower()
+
+                    if scoped_entity_key is not None:
+                        pair = (scoped_entity_key, slot)
+                        if pair in entity_slot_to_latest_fact_id:
+                            resolved_ids.append(entity_slot_to_latest_fact_id[pair])
+                        else:
+                            active_slot = _rows(
+                                conn,
+                                "MATCH (f:Fact {slot: $slot})-[:ABOUT]->(e:Entity {key: $entity_key}) "
+                                "WHERE f.closedAt IS NULL AND f.status = 'active' "
+                                "RETURN f.id AS id ORDER BY f.recordedAt DESC LIMIT 1",
+                                {"slot": slot, "entity_key": scoped_entity_key},
+                            )
+                            if not active_slot:
+                                raise LookupError(f"Unknown fact_slot: {raw_slot!r}")
+                            resolved_ids.append(active_slot[0]["id"])
+                    elif slot in slot_to_latest_fact_id:
                         resolved_ids.append(slot_to_latest_fact_id[slot])
                     else:
                         active_slot = _rows(
@@ -557,7 +584,7 @@ class StrataStore:
                             {"slot": slot},
                         )
                         if not active_slot:
-                            raise LookupError(f"Unknown fact_slot: {slot!r}")
+                            raise LookupError(f"Unknown fact_slot: {raw_slot!r}")
                         resolved_ids.append(active_slot[0]["id"])
 
                 unique_fact_ids = list(dict.fromkeys(resolved_ids))
@@ -1525,13 +1552,7 @@ class StrataStore:
         if not target:
             raise LookupError("Node id must be non-empty")
 
-        cypher_used = (
-            "MATCH (d:Decision {id: $node_id})-[:BASED_ON]->(f:Fact)-[:FROM]->(ep:Episode) "
-            "OPTIONAL MATCH p = (f)-[:SUPERSEDES*0..10]->(old:Fact) "
-            "OPTIONAL MATCH (otherFact:Fact)-[:FROM]->(ep) "
-            "OPTIONAL MATCH (otherDec:Decision)-[:BASED_ON]->(otherFact) "
-            "RETURN ep, otherFact, otherDec, old"
-        )
+        # Built dynamically in _op() from the exact Relate queries executed.
 
         def _format_fact(row: dict[str, Any]) -> dict[str, Any]:
             return {
@@ -1728,6 +1749,46 @@ class StrataStore:
             ]:
                 if candidate not in highlighted_nodes:
                     highlighted_nodes.append(candidate)
+
+            executed_queries: list[str] = []
+            if target_kind == "Decision":
+                executed_queries.append(
+                    "// 1. Resolve Decision provenance to root Episode\n"
+                    "MATCH (d:Decision {id: $id})-[:BASED_ON]->(f:Fact)\n"
+                    "OPTIONAL MATCH (f)-[:FROM]->(ep:Episode)\n"
+                    "RETURN f.id, f.status, f.recordedAt, ep.id, ep.tool, ep.source\n"
+                    "ORDER BY f.recordedAt DESC, f.slot ASC;"
+                )
+            elif target_kind == "Fact":
+                executed_queries.append(
+                    "// 1. Resolve Fact provenance to root Episode\n"
+                    "MATCH (f:Fact {id: $id})-[:FROM]->(ep:Episode)\n"
+                    "RETURN ep.id, ep.session, ep.kind, ep.tool, ep.source, ep.at;"
+                )
+            else:
+                executed_queries.append(
+                    "// 1. Load target Episode\n"
+                    "MATCH (ep:Episode {id: $id})\n"
+                    "RETURN ep.id, ep.session, ep.kind, ep.tool, ep.source, ep.at;"
+                )
+            if root_episode is not None:
+                executed_queries.append(
+                    "// 2. Forward blast radius from root Episode\n"
+                    "MATCH (f:Fact)-[:FROM]->(ep:Episode {id: $ep_id})\n"
+                    "RETURN f.id, f.slot, f.status, f.recordedAt\n"
+                    "ORDER BY f.recordedAt ASC;\n\n"
+                    "MATCH (d:Decision)-[:BASED_ON]->(f:Fact)-[:FROM]->(ep:Episode {id: $ep_id})\n"
+                    "RETURN d.id, d.summary, d.at, d.status, f.id\n"
+                    "ORDER BY d.at ASC;"
+                )
+            if chain_seeds:
+                executed_queries.append(
+                    "// 3. Supersedes version chain (newest -> oldest)\n"
+                    "MATCH p = (f:Fact {id: $fid})-[:SUPERSEDES*0..10]->(old:Fact)\n"
+                    "RETURN old.id, old.slot, old.status, length(p) AS hops\n"
+                    "ORDER BY hops ASC;"
+                )
+            cypher_used = "\n\n".join(executed_queries)
 
             return {
                 "target_id": target,

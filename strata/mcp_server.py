@@ -313,6 +313,27 @@ class StrataProxyClient:
                 "available_stores": health.get("available_stores", []),
             }
 
+        if not self.db_path.exists():
+            return {
+                "status": "not_initialized",
+                "db_path": str(self.db_path),
+                "mode": "none",
+                "server_url": None,
+                "version": __version__,
+                "counts": {
+                    "entities": 0,
+                    "episodes": 0,
+                    "facts_active": 0,
+                    "facts_superseded": 0,
+                    "facts_quarantined": 0,
+                    "decisions_ok": 0,
+                    "decisions_poisoned": 0,
+                    "reviews": 0,
+                },
+                "last_recorded_at": None,
+                "available_stores": [],
+            }
+
         with StrataStore(self.db_path) as store:
             graph = store.graph_as_of()
         return {
@@ -342,6 +363,7 @@ class BatchFactItem(TypedDict, total=False):
 
 class BatchDecisionItem(TypedDict, total=False):
     summary: str
+    entity: str
     fact_ids: list[str]
     fact_refs: list[str]
     fact_slots: list[str]

@@ -973,6 +973,14 @@ def test_claude_hooks_merged_and_context_hook_cli(
     assert uninit_hook.output.strip() == ""
     assert not (uninit / "strata.rl").exists()
 
+    # `strata status` in an uninitialized dir also reports not_initialized without creating strata.rl.
+    uninit_status = runner.invoke(cli_app, ["status", "--db", str(uninit / "strata.rl")])
+    assert uninit_status.exit_code == 0, uninit_status.output
+    st_body = json.loads(uninit_status.output)
+    assert st_body["status"] == "not_initialized"
+    assert st_body["mode"] == "none"
+    assert not (uninit / "strata.rl").exists()
+
     # `strata context --hook` survives piped cp1252 stdout with Unicode arrows (→).
     unicode_db = tmp_path / "unicode.rl"
     with StrataStore(unicode_db) as s:

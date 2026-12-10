@@ -330,6 +330,10 @@ def _merge_global_mcp_configs(home_dir: Path | None = None) -> list[tuple[str, s
 
 def _render_status_pretty(data: dict[str, Any]) -> None:
     console = _console()
+    if data.get("status") == "not_initialized" or data.get("mode") == "none":
+        console.print(f"[yellow]![/yellow] [bold]Strata Store[/bold]  {data['db_path']} (not initialized)")
+        console.print("  Run [bold]strata install[/bold] to create it in this folder.")
+        return
     mode_label = (
         f"Running server ({data['server_url']})"
         if data.get("mode") == "server" and data.get("server_url")

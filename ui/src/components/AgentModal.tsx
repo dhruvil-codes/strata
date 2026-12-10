@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { CodeBlock } from '@/components/sodium/ui/code-block';
 import {
   Dialog,
@@ -46,9 +47,11 @@ export function AgentModal({
   cypherSource,
   dbPath,
 }: AgentModalProps) {
+  const firstTabRef = useRef<HTMLButtonElement | null>(null);
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="lg">
+      <DialogContent size="lg" initialFocus={firstTabRef}>
         <DialogHeader meta={dbPath ?? 'strata.rl'}>
           <DialogTitle>Connect your coding agent</DialogTitle>
         </DialogHeader>
@@ -60,7 +63,7 @@ export function AgentModal({
 
           <Tabs defaultValue="install">
             <TabsList>
-              <TabsTrigger value="install">Quick setup</TabsTrigger>
+              <TabsTrigger ref={firstTabRef} value="install">Quick setup</TabsTrigger>
               <TabsTrigger value="prompt">Tell your agent</TabsTrigger>
               <TabsTrigger value="mcp">MCP config</TabsTrigger>
               <TabsTrigger value="cypher">Live Cypher</TabsTrigger>

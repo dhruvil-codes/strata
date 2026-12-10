@@ -275,7 +275,7 @@ export default function App() {
     setHealth((prev) => ({
       status: result.status,
       db_path: result.db_path,
-      version: prev?.version ?? '0.2.1',
+      version: prev?.version ?? '0.2.2',
       available_stores: result.available_stores,
     }));
     setAt(null);

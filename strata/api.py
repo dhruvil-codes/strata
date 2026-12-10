@@ -75,6 +75,7 @@ class BatchFactItem(BaseModel):
 
 class BatchDecisionItem(BaseModel):
     summary: str = Field(..., min_length=1)
+    entity: str | None = None
     fact_ids: list[str] = Field(default_factory=list)
     fact_refs: list[str] = Field(default_factory=list)
     fact_slots: list[str] = Field(default_factory=list)

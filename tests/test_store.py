@@ -614,3 +614,46 @@ def test_stem_ranking_prefers_exact_match_over_prefix_stem(tmp_path: Path) -> No
         )
         ranked = store.recall(query="authentication", limit=5)
         assert ranked[0]["slot"] == "paymentservice/authentication"
+
+
+def test_batch_fact_slots_entity_scoping_and_trace_executed_cypher(tmp_path: Path) -> None:
+    db = tmp_path / "batch_entity_slot.rl"
+    with StrataStore(db) as store:
+        batch = store.remember_batch(
+            facts=[
+                {
+                    "entity": "ServiceA",
+                    "slot": "auth_mode",
+                    "text": "ServiceA uses OAuth2",
+                    "recorded_at": "2026-12-01T09:00:00Z",
+                },
+                {
+                    "entity": "ServiceB",
+                    "slot": "auth_mode",
+                    "text": "ServiceB uses mTLS",
+                    "recorded_at": "2026-12-01T10:00:00Z",
+                },
+            ],
+            decisions=[
+                {
+                    "summary": "Keep ServiceA OAuth2 via :: syntax",
+                    "fact_slots": ["ServiceA::auth_mode"],
+                },
+                {
+                    "summary": "Keep ServiceA OAuth2 via entity field",
+                    "entity": "ServiceA",
+                    "fact_slots": ["auth_mode"],
+                },
+            ],
+        )
+        fact_a_id = batch["facts"][0]["fact_id"]
+        assert batch["decisions"][0]["fact_ids"] == [fact_a_id]
+        assert batch["decisions"][1]["fact_ids"] == [fact_a_id]
+
+        # trace() returns multi-line executed parameterized Cypher with readable line widths.
+        traced_fact = store.trace(fact_a_id)
+        cypher = traced_fact["cypher_used"]
+        assert "\n" in cypher
+        assert "MATCH (f:Fact {id: $id})-[:FROM]->(ep:Episode)" in cypher
+        assert "MATCH p = (f:Fact {id: $fid})-[:SUPERSEDES*0..10]->(old:Fact)" in cypher
+        assert max(len(line) for line in cypher.splitlines()) < 90
