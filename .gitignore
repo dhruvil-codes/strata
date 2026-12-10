@@ -20,6 +20,8 @@ venv/
 # Frontend dependencies and build output
 ui/node_modules/
 ui/dist/
+landing/node_modules/
+landing/dist/
 
 # Local agent directories
 .agents/
