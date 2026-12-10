@@ -103,8 +103,8 @@ export function TimeSlider({ timeline, at, mode, onAtChange, onModeChange }: Tim
 
   const modeCaption =
     mode === 'belief'
-      ? 'What the agent believed at this point in time.'
-      : 'What was actually valid at this point after later reviews.';
+      ? 'Shows what the agent believed at this checkpoint.'
+      : 'Shows what was actually true after later fixes.';
 
   return (
     <Frame aria-label="Memory timeline">
@@ -112,7 +112,7 @@ export function TimeSlider({ timeline, at, mode, onAtChange, onModeChange }: Tim
         <FrameTitle>Timeline</FrameTitle>
         <FrameValue meta className="hidden sm:inline">
           {isLive
-            ? 'Current memory state'
+            ? 'Latest memory'
             : `${formatUtcTimestamp(at)} (${clampedIndex + 1} of ${count})`}
         </FrameValue>
         <FrameActions>
@@ -141,7 +141,7 @@ export function TimeSlider({ timeline, at, mode, onAtChange, onModeChange }: Tim
             onClick={() => onAtChange(null)}
           >
             <Icon icon={Undo} size={14} />
-            Live view
+            Latest
           </Button>
         </FrameActions>
       </FrameHeader>
@@ -159,16 +159,18 @@ export function TimeSlider({ timeline, at, mode, onAtChange, onModeChange }: Tim
                 }
               }}
             >
-              <SegmentedControlItem value="belief">Agent&apos;s View</SegmentedControlItem>
-              <SegmentedControlItem value="truth">Verified Truth</SegmentedControlItem>
+              <SegmentedControlItem value="belief">What agent thought</SegmentedControlItem>
+              <SegmentedControlItem value="truth">What was actually true</SegmentedControlItem>
             </SegmentedControl>
-            <p className="type-caption text-text-2">{modeCaption}</p>
+            <p key={mode} className="strata-text-swap type-caption text-text-2">
+              {modeCaption}
+            </p>
           </div>
 
           <div className="flex items-center gap-2 text-text-2">
             <Icon icon={Time} size={14} />
-            <span className="type-code-sm text-text-1">
-              {isLive ? 'Current memory state' : formatUtcTimestamp(at)}
+            <span key={at ?? 'live'} className="strata-text-swap type-code-sm text-text-1">
+              {isLive ? 'Latest' : formatUtcTimestamp(at)}
             </span>
             {currentBucket && currentBucket.count > 1 ? (
               <Tag size="sm" variant="neutral">
@@ -214,7 +216,7 @@ export function TimeSlider({ timeline, at, mode, onAtChange, onModeChange }: Tim
           <p className="type-caption text-text-3">
             {count === 1 && currentBucket
               ? `Single checkpoint: ${formatUtcTimestamp(currentBucket.at)}${currentBucket.count > 1 ? ` (${currentBucket.count} updates)` : ''}.`
-              : 'Record memories from your coding agent to scrub across time.'}
+              : 'Save memories from your coding agent to scrub through time.'}
           </p>
         )}
       </FrameBody>

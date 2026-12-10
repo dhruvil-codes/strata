@@ -9,7 +9,7 @@ Store, recall, trace, and quarantine project facts in `./strata.rl`.
 
 ## Workflow
 
-1. **Recall before editing.** Before changing architecture, configs, auth, or API integrations, call `strata_recall(query=..., entity=...)` (optional `as_of` ISO-8601 UTC timestamp) to check active memories and where they came from.
+1. **Load context before editing.** At the start of a task or before changing architecture, configs, auth, or APIs, call `strata_context(query=..., entity=...)` (for a compact project briefing) or `strata_recall(query=..., entity=...)` (optional `as_of` ISO-8601 UTC timestamp) to check active memories and where they came from.
 2. **Batch multiple memories in one call.** When recording two or more facts or facts with linked decisions, prefer `strata_remember_batch(facts, decisions=...)` (or `strata batch`). It writes everything in a single fast transaction, deduplicates shared sources, and lets decisions link via `fact_refs` or `fact_slots`.
 3. **Remember single facts with provenance.** For one-off facts, call `strata_remember(entity, slot, text, tool, source)` (optional `valid_from`):
    - `entity`: component or service name (for example, `"PaymentService"`).
@@ -27,6 +27,7 @@ When MCP tools are not wired up, run the CLI directly (auto-outputs JSON when pi
 
 ```bash
 strata status
+strata context
 strata recall --entity PaymentService
 strata batch --file memories.json
 strata remember --entity PaymentService --slot paymentservice/auth_mode --text "..." --tool Read --source docs/auth.md

@@ -59,6 +59,42 @@ function createGravityForce(strength = 0.1) {
   return force;
 }
 
+function createCollisionForce(minDistance = 36) {
+  let forceNodes: ForceNodeLike[] = [];
+  const force = (alpha: number) => {
+    const count = forceNodes.length;
+    for (let i = 0; i < count; i += 1) {
+      const a = forceNodes[i];
+      const ax = a.x ?? 0;
+      const ay = a.y ?? 0;
+      for (let j = i + 1; j < count; j += 1) {
+        const b = forceNodes[j];
+        let dx = (b.x ?? 0) - ax;
+        let dy = (b.y ?? 0) - ay;
+        let dist = Math.hypot(dx, dy);
+        if (dist < 0.01) {
+          dx = 0.5;
+          dy = 0.5;
+          dist = Math.hypot(dx, dy);
+        }
+        if (dist < minDistance) {
+          const push = ((minDistance - dist) / dist) * 0.45 * alpha;
+          const ox = dx * push;
+          const oy = dy * push;
+          a.vx = (a.vx ?? 0) - ox;
+          a.vy = (a.vy ?? 0) - oy;
+          b.vx = (b.vx ?? 0) + ox;
+          b.vy = (b.vy ?? 0) + oy;
+        }
+      }
+    }
+  };
+  force.initialize = (nextNodes: ForceNodeLike[]) => {
+    forceNodes = nextNodes;
+  };
+  return force;
+}
+
 function getEndpointId(endpoint: string | number | CanvasNode | undefined): string {
   if (typeof endpoint === 'string') return endpoint;
   if (typeof endpoint === 'number') return String(endpoint);
@@ -189,11 +225,14 @@ export function GraphView({
     let resizeTimer: number | null = null;
     const measure = () => {
       const rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        setSize({
-          width: Math.floor(rect.width),
-          height: Math.max(420, Math.floor(rect.height)),
-        });
+      const nextWidth = Math.floor(rect.width);
+      const nextHeight = Math.floor(rect.height);
+      if (nextWidth > 0 && nextHeight > 0) {
+        setSize((prev) =>
+          prev.width === nextWidth && prev.height === nextHeight
+            ? prev
+            : { width: nextWidth, height: nextHeight },
+        );
         if (resizeTimer !== null) window.clearTimeout(resizeTimer);
         resizeTimer = window.setTimeout(() => {
           handleZoomToFit();
@@ -258,13 +297,14 @@ export function GraphView({
 
     const chargeForce = fg.d3Force('charge') as { strength?: (n: number) => void } | undefined;
     if (chargeForce?.strength) {
-      chargeForce.strength(-270);
+      chargeForce.strength(-300);
     }
     const linkForce = fg.d3Force('link') as { distance?: (n: number) => void } | undefined;
     if (linkForce?.distance) {
-      linkForce.distance(88);
+      linkForce.distance(96);
     }
-    fg.d3Force('strataGravity', createGravityForce(0.045) as never);
+    fg.d3Force('strataGravity', createGravityForce(0.04) as never);
+    fg.d3Force('strataCollision', createCollisionForce(38) as never);
     fg.d3ReheatSimulation();
 
     const timer = window.setTimeout(() => {
@@ -460,8 +500,20 @@ export function GraphView({
     [palette, highlightedEdges, highlightedNodes, selectedNodeId, hasTrace, hasSearchHighlight],
   );
 
+  const clearCanvasFrame = useCallback(
+    (ctx: CanvasRenderingContext2D) => {
+      if (!palette?.page) return;
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = palette.page;
+      ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+      ctx.restore();
+    },
+    [palette],
+  );
+
   return (
-    <Frame aria-label="Memory provenance graph" className="min-h-128">
+    <Frame aria-label="Memory provenance graph" className="flex h-full min-h-128 flex-1 flex-col">
       <FrameHeader>
         <FrameTitle>Memory graph</FrameTitle>
         <FrameValue meta>
@@ -500,7 +552,7 @@ export function GraphView({
         </FrameActions>
       </FrameHeader>
 
-      <FrameBody padding="none" className="flex flex-1 flex-col">
+      <FrameBody padding="none" className="flex min-h-0 flex-1 flex-col">
         <div className="flex flex-wrap items-center gap-2 border-b border-line bg-panel px-inset py-2">
           <div className="min-w-0 flex-1">
             <Field>
@@ -508,7 +560,7 @@ export function GraphView({
               <Input
                 value={searchQuery}
                 onValueChange={(next) => onSearchQueryChange(next)}
-                placeholder="Search memories, components, or code decisions..."
+                placeholder="Search memories, components, or decisions..."
                 leading={<Icon icon={Search} size={14} />}
               />
             </Field>
@@ -525,17 +577,17 @@ export function GraphView({
             </div>
           ) : null}
         </div>
-        <div ref={containerRef} className="relative min-h-120 flex-1 bg-page">
+        <div ref={containerRef} className="relative min-h-96 flex-1 overflow-hidden bg-page">
           {nodes.length === 0 ? (
-            <div className="flex h-full min-h-112 items-center justify-center p-6">
+            <div className="flex h-full min-h-96 items-center justify-center p-6">
               {hasAnyMemories ? (
                 <Empty variant="plain" reason="empty">
                   <EmptyIcon />
                   <EmptyHeader>
-                    <EmptyTitle>No memories at this point in time</EmptyTitle>
+                    <EmptyTitle>Nothing saved at this checkpoint</EmptyTitle>
                     <EmptyDescription>
-                      Move the timeline slider forward, switch between Agent&apos;s View and
-                      Verified Truth, or record memories from your coding agent.
+                      Move the timeline slider forward, or switch between What agent thought and
+                      What was actually true.
                     </EmptyDescription>
                   </EmptyHeader>
                 </Empty>
@@ -543,10 +595,10 @@ export function GraphView({
                 <Empty variant="plain" reason="empty">
                   <EmptyIcon />
                   <EmptyHeader>
-                    <EmptyTitle>No memories in this store yet</EmptyTitle>
+                    <EmptyTitle>No memories yet</EmptyTitle>
                     <EmptyDescription>
-                      Your coding agent saves memories here automatically via MCP, or you can load
-                      the 4-day sample incident to test time-travel and quarantine right away.
+                      Your coding agent saves memories here automatically, or load the 4-day sample
+                      incident to try time-travel and rollback now.
                     </EmptyDescription>
                   </EmptyHeader>
                   <EmptyContent>
@@ -566,49 +618,52 @@ export function GraphView({
                 </Empty>
               )}
             </div>
-          ) : (
-            <ForceGraph2D
-              ref={fgRef}
-              width={size.width}
-              height={size.height}
-              graphData={graphData}
-              backgroundColor={palette?.page || 'transparent'}
-              nodeId="id"
-              nodeCanvasObject={paintNode}
-              nodePointerAreaPaint={paintNodePointerArea}
-              linkCanvasObject={paintLink}
-              linkCanvasObjectMode={() => 'replace'}
-              warmupTicks={40}
-              cooldownTicks={60}
-              d3AlphaDecay={0.05}
-              d3VelocityDecay={0.35}
-              onEngineStop={handleZoomToFit}
-              onNodeHover={(nodeObj) => {
-                setHoveredNodeId(nodeObj?.id ? String(nodeObj.id) : null);
-              }}
-              onNodeClick={(nodeObj) => {
-                if (nodeObj.id) {
-                  onSelectNode(String(nodeObj.id));
-                }
-              }}
-            />
-          )}
+          ) : palette ? (
+            <div className="absolute inset-0 overflow-hidden">
+              <ForceGraph2D
+                ref={fgRef}
+                width={size.width}
+                height={size.height}
+                graphData={graphData}
+                backgroundColor={palette.page}
+                nodeId="id"
+                onRenderFramePre={clearCanvasFrame}
+                nodeCanvasObject={paintNode}
+                nodePointerAreaPaint={paintNodePointerArea}
+                linkCanvasObject={paintLink}
+                linkCanvasObjectMode={() => 'replace'}
+                warmupTicks={40}
+                cooldownTicks={60}
+                d3AlphaDecay={0.05}
+                d3VelocityDecay={0.35}
+                onEngineStop={handleZoomToFit}
+                onNodeHover={(nodeObj) => {
+                  setHoveredNodeId(nodeObj?.id ? String(nodeObj.id) : null);
+                }}
+                onNodeClick={(nodeObj) => {
+                  if (nodeObj.id) {
+                    onSelectNode(String(nodeObj.id));
+                  }
+                }}
+              />
+            </div>
+          ) : null}
         </div>
 
         <div className="rule-row flex flex-wrap items-center gap-x-4 gap-y-1.5 bg-panel px-inset py-2">
           <LegendItem label="Component" swatchClass="border border-text-1 bg-panel" />
           <LegendItem label="Source" swatchClass="border border-warn bg-warn-tint" />
-          <LegendItem label="Current Memory" swatchClass="border border-ok bg-ok" />
-          <LegendItem label="Old Version" swatchClass="border border-dashed border-text-3 bg-page" />
-          <LegendItem label="Code Decision" swatchClass="border border-text-1 bg-accent-fill" />
+          <LegendItem label="Active" swatchClass="border border-ok bg-ok" />
+          <LegendItem label="Replaced" swatchClass="border border-dashed border-text-3 bg-page" />
+          <LegendItem label="Decision" swatchClass="border border-text-1 bg-accent-fill" />
           {nodes.some((n) => n.kind === 'Fact' && n.status === 'quarantined') ? (
-            <LegendItem label="Rejected" swatchClass="border border-fail bg-fail-tint" />
+            <LegendItem label="Blocked" swatchClass="border border-fail bg-fail-tint" />
           ) : null}
           {nodes.some((n) => n.kind === 'Decision' && n.status === 'poisoned') ? (
-            <LegendItem label="Affected Decision" swatchClass="border border-fail bg-fail" />
+            <LegendItem label="Needs review" swatchClass="border border-fail bg-fail" />
           ) : null}
           {nodes.some((n) => n.kind === 'Review') ? (
-            <LegendItem label="Quarantine Review" swatchClass="border border-text-1 bg-warn" />
+            <LegendItem label="Undo record" swatchClass="border border-text-1 bg-warn" />
           ) : null}
         </div>
       </FrameBody>

@@ -296,7 +296,7 @@ export default function App() {
     setHealth((prev) => ({
       status: result.status,
       db_path: result.db_path,
-      version: prev?.version ?? '0.1.0',
+      version: prev?.version ?? '0.2.0',
       available_stores: result.available_stores,
     }));
     setAt(null);
@@ -331,7 +331,7 @@ export default function App() {
             <div className="flex flex-col gap-0.5">
               <h1 className="type-title text-text-1">Strata</h1>
               <p className="type-body-sm text-text-2">
-                Local memory explorer for coding agents.
+                See what your coding agent remembers, when it changed, and undo bad facts.
               </p>
             </div>
 
@@ -378,7 +378,7 @@ export default function App() {
                             variant={autoPoll ? 'secondary' : 'ghost'}
                             size="icon-sm"
                             aria-pressed={autoPoll}
-                            aria-label={autoPoll ? 'Pause live poll' : 'Enable live auto poll'}
+                            aria-label={autoPoll ? 'Pause live sync' : 'Enable live sync'}
                             onClick={() => setAutoPoll((v) => !v)}
                           />
                         }
@@ -386,7 +386,7 @@ export default function App() {
                         <Icon icon={autoPoll ? Pause : Play} size={14} />
                       </TooltipTrigger>
                       <TooltipContent>
-                        {autoPoll ? 'Pause live auto poll (5s)' : 'Enable live auto poll (5s)'}
+                        {autoPoll ? 'Pause live sync (5s)' : 'Live sync (5s)'}
                       </TooltipContent>
                     </Tooltip>
 
@@ -468,7 +468,7 @@ export default function App() {
                 <StatusStripCell
                   render={
                     <a
-                      href="#current-memories"
+                      href="#active-memories"
                       onClick={(e) => {
                         e.preventDefault();
                         selectFirstByFilter((n) => n.kind === 'Fact' && n.status === 'active');
@@ -476,13 +476,17 @@ export default function App() {
                     />
                   }
                 >
-                  <StatusStripLabel>Current memories</StatusStripLabel>
-                  <StatusStripValue className="text-ok-text">{counts.facts_active}</StatusStripValue>
+                  <StatusStripLabel>Active</StatusStripLabel>
+                  <StatusStripValue className="text-ok-text">
+                    <span key={`a-${counts.facts_active}`} className="strata-count-pop">
+                      {counts.facts_active}
+                    </span>
+                  </StatusStripValue>
                 </StatusStripCell>
                 <StatusStripCell
                   render={
                     <a
-                      href="#old-versions"
+                      href="#replaced-memories"
                       onClick={(e) => {
                         e.preventDefault();
                         selectFirstByFilter((n) => n.kind === 'Fact' && n.status === 'superseded');
@@ -490,13 +494,17 @@ export default function App() {
                     />
                   }
                 >
-                  <StatusStripLabel>Old versions</StatusStripLabel>
-                  <StatusStripValue>{counts.facts_superseded}</StatusStripValue>
+                  <StatusStripLabel>Replaced</StatusStripLabel>
+                  <StatusStripValue>
+                    <span key={`s-${counts.facts_superseded}`} className="strata-count-pop">
+                      {counts.facts_superseded}
+                    </span>
+                  </StatusStripValue>
                 </StatusStripCell>
                 <StatusStripCell
                   render={
                     <a
-                      href="#rejected-memories"
+                      href="#blocked-memories"
                       onClick={(e) => {
                         e.preventDefault();
                         selectFirstByFilter((n) => n.kind === 'Fact' && n.status === 'quarantined');
@@ -504,17 +512,19 @@ export default function App() {
                     />
                   }
                 >
-                  <StatusStripLabel>Rejected</StatusStripLabel>
+                  <StatusStripLabel>Blocked</StatusStripLabel>
                   <StatusStripValue
                     className={counts.facts_quarantined > 0 ? 'text-fail-text' : undefined}
                   >
-                    {counts.facts_quarantined}
+                    <span key={`q-${counts.facts_quarantined}`} className="strata-count-pop">
+                      {counts.facts_quarantined}
+                    </span>
                   </StatusStripValue>
                 </StatusStripCell>
                 <StatusStripCell
                   render={
                     <a
-                      href="#code-decisions"
+                      href="#decisions"
                       onClick={(e) => {
                         e.preventDefault();
                         selectFirstByFilter((n) => n.kind === 'Decision' && n.status === 'ok');
@@ -522,14 +532,18 @@ export default function App() {
                     />
                   }
                 >
-                  <StatusStripLabel>Code decisions</StatusStripLabel>
-                  <StatusStripValue>{counts.decisions_ok}</StatusStripValue>
+                  <StatusStripLabel>Decisions</StatusStripLabel>
+                  <StatusStripValue>
+                    <span key={`d-${counts.decisions_ok}`} className="strata-count-pop">
+                      {counts.decisions_ok}
+                    </span>
+                  </StatusStripValue>
                 </StatusStripCell>
                 <StatusStripCell
                   selected={counts.decisions_poisoned > 0}
                   render={
                     <a
-                      href="#affected-decisions"
+                      href="#needs-review"
                       onClick={(e) => {
                         e.preventDefault();
                         selectFirstByFilter((n) => n.kind === 'Decision' && n.status === 'poisoned');
@@ -537,11 +551,13 @@ export default function App() {
                     />
                   }
                 >
-                  <StatusStripLabel>Affected decisions</StatusStripLabel>
+                  <StatusStripLabel>Needs review</StatusStripLabel>
                   <StatusStripValue
                     className={counts.decisions_poisoned > 0 ? 'text-fail-text' : undefined}
                   >
-                    {counts.decisions_poisoned}
+                    <span key={`p-${counts.decisions_poisoned}`} className="strata-count-pop">
+                      {counts.decisions_poisoned}
+                    </span>
                   </StatusStripValue>
                 </StatusStripCell>
               </StatusStrip>
@@ -556,8 +572,8 @@ export default function App() {
               />
 
               {/* Main graph + inspector workspace */}
-              <main className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
-                <div className="min-w-0 lg:col-span-8">
+              <main className="strata-workspace grid grid-cols-1 items-stretch gap-4 lg:grid-cols-12">
+                <div className="flex min-h-0 min-w-0 flex-col lg:col-span-8">
                   <GraphView
                     nodes={graph?.nodes ?? []}
                     edges={graph?.edges ?? []}
@@ -584,7 +600,7 @@ export default function App() {
                   />
                 </div>
 
-                <div className="min-w-0 lg:col-span-4">
+                <div className="flex min-h-0 min-w-0 flex-col lg:col-span-4">
                   <Inspector
                     selectedNode={selectedNode}
                     allNodes={graph?.nodes ?? []}

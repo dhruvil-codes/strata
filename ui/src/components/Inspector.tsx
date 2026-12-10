@@ -19,6 +19,7 @@ import { Item, ItemContent, ItemDescription, ItemGroup, ItemLink, ItemMeta, Item
 import { Status } from '@/components/sodium/ui/status';
 import { Tag } from '@/components/sodium/ui/tag';
 import {
+  baseKindLabel,
   formatNodeHeadline,
   formatPropertyLabel,
   kindLabel,
@@ -302,41 +303,41 @@ export function Inspector({
     const hasFilter = searchQuery.trim().length > 0;
 
     return (
-      <Frame variant="panel" aria-label="Memories by component">
+      <Frame variant="panel" aria-label="Components" className="flex h-full min-h-0 flex-1 flex-col">
         <FrameHeader>
-          <FrameTitle>Memories by component</FrameTitle>
+          <FrameTitle>Components</FrameTitle>
           <FrameValue meta>
             {componentGroups.length} {componentGroups.length === 1 ? 'component' : 'components'}
           </FrameValue>
         </FrameHeader>
-        <FrameBody padding="none" className="flex flex-col">
+        <FrameBody padding="none" className="flex min-h-0 flex-1 flex-col">
           {componentGroups.length === 0 ? (
-            <div className="p-inset">
+            <div className="flex flex-1 items-center justify-center p-inset">
               <Empty variant="plain" size="sm" reason="empty">
                 <EmptyIcon icon={hasFilter ? Search : Branch} />
                 <EmptyHeader>
                   <EmptyTitle>
-                    {hasFilter ? 'No matching memories' : 'No learned memories yet'}
+                    {hasFilter ? 'No matching memories' : 'No memories yet'}
                   </EmptyTitle>
                   <EmptyDescription>
                     {hasFilter
-                      ? `Nothing matched "${searchQuery.trim()}". Try another keyword or clear the search bar.`
-                      : 'Work with your coding agent or switch to another .rl store to inspect learned memories grouped by component.'}
+                      ? `Nothing matched "${searchQuery.trim()}". Try another keyword or clear search.`
+                      : 'Work with your coding agent or load the 4-day demo to browse memories by component.'}
                   </EmptyDescription>
                 </EmptyHeader>
               </Empty>
             </div>
           ) : (
             <>
-              <div className="flex items-center justify-between gap-2 bg-well px-inset py-2">
+              <div className="flex shrink-0 items-center justify-between gap-2 bg-well px-inset py-2">
                 <span className="type-caption text-text-2">
                   {hasFilter
                     ? `${totalVisibleMemories} matching items`
-                    : 'Click any component or memory to inspect its source and history.'}
+                    : 'Click any item to inspect its source and history.'}
                 </span>
               </div>
 
-              <div className="max-h-140 overflow-y-auto">
+              <div className="strata-text-swap min-h-0 flex-1 overflow-y-auto">
                 {componentGroups.map((group) => (
                   <div key={group.id} className="rule-row flex flex-col">
                     <div className="flex flex-wrap items-center justify-between gap-2 bg-panel px-inset py-2">
@@ -355,17 +356,17 @@ export function Inspector({
                       <div className="flex flex-wrap items-center gap-1.5">
                         {group.activeCount > 0 ? (
                           <Tag size="sm" variant="ok">
-                            {group.activeCount} current
+                            {group.activeCount} active
                           </Tag>
                         ) : null}
                         {group.oldCount > 0 ? (
                           <Tag size="sm" variant="neutral">
-                            {group.oldCount} old
+                            {group.oldCount} replaced
                           </Tag>
                         ) : null}
                         {group.rejectedCount > 0 ? (
                           <Tag size="sm" variant="fail">
-                            {group.rejectedCount} rejected
+                            {group.rejectedCount} blocked
                           </Tag>
                         ) : null}
                       </div>
@@ -448,9 +449,10 @@ export function Inspector({
 
   const badge = statusBadge(selectedNode.status, selectedNode.kind);
   const headline = formatNodeHeadline(selectedNode);
+  const baseKind = baseKindLabel(selectedNode.kind);
 
   return (
-    <Frame variant="panel" aria-label="Memory details">
+    <Frame variant="panel" aria-label="Memory details" className="flex h-full min-h-0 flex-1 flex-col">
       <FrameHeader>
         <FrameTitle>{headline}</FrameTitle>
         <FrameStatus>
@@ -460,130 +462,176 @@ export function Inspector({
         </FrameStatus>
       </FrameHeader>
 
-      <FrameBody padding="none" className="flex flex-col">
-        {/* Back to grouped list + identity row */}
-        <div className="flex items-center justify-between gap-2 bg-well px-inset py-2">
+      <FrameBody padding="none" className="flex min-h-0 flex-1 flex-col">
+        {/* Back to grouped list + clean identity row (no duplicate status tag) */}
+        <div className="flex shrink-0 items-center justify-between gap-2 bg-well px-inset py-2">
           <Button variant="ghost" size="sm" onClick={onClearSelection}>
             <Icon icon={ArrowLeft} size={14} />
-            All components
+            Back
           </Button>
           <div className="flex min-w-0 items-center gap-1.5">
-            <Tag size="sm" variant="neutral">
-              {kindLabel(selectedNode.kind, selectedNode.status)}
-            </Tag>
-            <CopyButton value={selectedNode.id} label="item ID" size="icon-sm" />
+            {baseKind !== badge.label ? (
+              <span className="type-caption text-text-3">{baseKind}</span>
+            ) : null}
+            <CopyButton value={selectedNode.id} label="ID" size="icon-sm" />
           </div>
         </div>
 
-        {/* Quarantine success / failure feedback */}
-        {quarantineResult ? (
-          <div className="rule-row p-inset">
-            <Alert status="ok">
-              <AlertTitle>Quarantine and rollback applied</AlertTitle>
-              <AlertDescription>
-                Rejected {quarantineResult.quarantined_facts.length} memory item(s), flagged{' '}
-                {quarantineResult.poisoned_decisions.length} affected decision(s), and restored{' '}
-                {quarantineResult.restored_facts.length} previous memory item(s).
-              </AlertDescription>
-            </Alert>
-          </div>
-        ) : null}
-
-        {quarantineError ? (
-          <div className="rule-row p-inset">
-            <Alert status="fail">
-              <AlertTitle>Quarantine failed</AlertTitle>
-              <AlertDescription>{quarantineError}</AlertDescription>
-            </Alert>
-          </div>
-        ) : null}
-
-        {/* Memory (Fact) details */}
-        {selectedNode.kind === 'Fact' ? (
-          <>
-            <div className="rule-row flex flex-col gap-2 p-inset">
-              <span className="type-label-sm text-text-3">Memory statement</span>
-              <p className="type-body-sm text-text-1">{headline}</p>
+        <div key={selectedNode.id} className="strata-text-swap min-h-0 flex-1 overflow-y-auto">
+          {/* Block & restore success / failure feedback */}
+          {quarantineResult ? (
+            <div className="strata-reveal rule-row p-inset">
+              <Alert status="ok">
+                <AlertTitle>Blocked &amp; restored</AlertTitle>
+                <AlertDescription>
+                  Blocked {quarantineResult.quarantined_facts.length}{' '}
+                  {quarantineResult.quarantined_facts.length === 1 ? 'memory' : 'memories'}, flagged{' '}
+                  {quarantineResult.poisoned_decisions.length}{' '}
+                  {quarantineResult.poisoned_decisions.length === 1 ? 'decision' : 'decisions'}, and
+                  restored {quarantineResult.restored_facts.length} previous{' '}
+                  {quarantineResult.restored_facts.length === 1 ? 'version' : 'versions'}.
+                </AlertDescription>
+              </Alert>
             </div>
+          ) : null}
 
-            <div className="rule-row px-inset py-2">
-              <DataList variant="plain" orientation="vertical">
-                <DataListItem>
-                  <DataListLabel>Topic</DataListLabel>
-                  <DataListValue>{selectedNode.properties.slot ?? null}</DataListValue>
-                </DataListItem>
-                <DataListItem>
-                  <DataListLabel>Valid window</DataListLabel>
-                  <DataListValue>
-                    {formatUtcTimestamp(selectedNode.properties.validFrom)} to{' '}
-                    {selectedNode.properties.validTo
-                      ? formatUtcTimestamp(selectedNode.properties.validTo)
-                      : 'present'}
-                  </DataListValue>
-                </DataListItem>
-                <DataListItem>
-                  <DataListLabel>Learned window</DataListLabel>
-                  <DataListValue>
-                    {formatUtcTimestamp(selectedNode.properties.recordedAt)} to{' '}
-                    {selectedNode.properties.closedAt
-                      ? formatUtcTimestamp(selectedNode.properties.closedAt)
-                      : 'present'}
-                  </DataListValue>
-                </DataListItem>
-              </DataList>
+          {quarantineError ? (
+            <div className="strata-reveal rule-row p-inset">
+              <Alert status="fail">
+                <AlertTitle>Could not undo memory</AlertTitle>
+                <AlertDescription>{quarantineError}</AlertDescription>
+              </Alert>
             </div>
+          ) : null}
 
-            {priorSupersededFact ? (
+          {/* Memory (Fact) details */}
+          {selectedNode.kind === 'Fact' ? (
+            <>
               <div className="rule-row flex flex-col gap-2 p-inset">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="type-label-sm text-text-3">Version history diff</span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onSelectNode(priorSupersededFact.id)}
-                  >
-                    Open older version
-                  </Button>
-                </div>
-                <div className="flex flex-col gap-2 bg-well p-2.5">
-                  <div className="flex flex-col gap-1">
-                    <Tag size="sm" variant="outline">
-                      Previous version
-                    </Tag>
-                    <p className="type-body-sm text-text-2">{priorSupersededFact.text}</p>
-                  </div>
-                  <div className="rule-row flex flex-col gap-1 pt-2">
-                    <Tag size="sm" variant={tagVariantForStatus(selectedNode.status)}>
-                      This version
-                    </Tag>
-                    <p className="type-body-sm text-text-1">{headline}</p>
-                  </div>
-                </div>
+                <span className="type-label-sm text-text-3">Memory</span>
+                <p className="type-body-sm text-text-1">{headline}</p>
               </div>
-            ) : null}
-          </>
-        ) : null}
 
-        {/* Code Decision details */}
-        {selectedNode.kind === 'Decision' ? (
-          <>
-            <div className="rule-row flex flex-col gap-2 p-inset">
-              <span className="type-label-sm text-text-3">Code decision</span>
-              <p className="type-body-sm text-text-1">{headline}</p>
-              <span className="type-code-sm text-text-3">
-                {formatUtcTimestamp(selectedNode.properties.at ?? selectedNode.at)}
-              </span>
-            </div>
+              <div className="rule-row px-inset py-2">
+                <DataList variant="plain" orientation="vertical">
+                  <DataListItem>
+                    <DataListLabel>Topic</DataListLabel>
+                    <DataListValue>{selectedNode.properties.slot ?? null}</DataListValue>
+                  </DataListItem>
+                  <DataListItem>
+                    <DataListLabel>Valid window</DataListLabel>
+                    <DataListValue>
+                      {formatUtcTimestamp(selectedNode.properties.validFrom)} to{' '}
+                      {selectedNode.properties.validTo
+                        ? formatUtcTimestamp(selectedNode.properties.validTo)
+                        : 'present'}
+                    </DataListValue>
+                  </DataListItem>
+                  <DataListItem>
+                    <DataListLabel>Saved window</DataListLabel>
+                    <DataListValue>
+                      {formatUtcTimestamp(selectedNode.properties.recordedAt)} to{' '}
+                      {selectedNode.properties.closedAt
+                        ? formatUtcTimestamp(selectedNode.properties.closedAt)
+                        : 'present'}
+                    </DataListValue>
+                  </DataListItem>
+                </DataList>
+              </div>
 
-            {directBasedOnFacts.length > 0 ? (
-              <div className="rule-row">
-                <div className="px-inset py-2">
-                  <span className="type-label-sm text-text-3">
-                    Based on memories ({directBasedOnFacts.length})
-                  </span>
+              {priorSupersededFact ? (
+                <div className="rule-row flex flex-col gap-2 p-inset">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="type-label-sm text-text-3">What changed</span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onSelectNode(priorSupersededFact.id)}
+                    >
+                      Open previous
+                    </Button>
+                  </div>
+                  <div className="flex flex-col gap-2 bg-well p-2.5">
+                    <div className="flex flex-col gap-1">
+                      <Tag size="sm" variant="outline">
+                        Before
+                      </Tag>
+                      <p className="type-body-sm text-text-2">{priorSupersededFact.text}</p>
+                    </div>
+                    <div className="rule-row flex flex-col gap-1 pt-2">
+                      <Tag size="sm" variant={tagVariantForStatus(selectedNode.status)}>
+                        After
+                      </Tag>
+                      <p className="type-body-sm text-text-1">{headline}</p>
+                    </div>
+                  </div>
                 </div>
+              ) : null}
+            </>
+          ) : null}
+
+          {/* Decision details */}
+          {selectedNode.kind === 'Decision' ? (
+            <>
+              <div className="rule-row flex flex-col gap-2 p-inset">
+                <span className="type-label-sm text-text-3">Decision</span>
+                <p className="type-body-sm text-text-1">{headline}</p>
+                <span className="type-code-sm text-text-3">
+                  {formatUtcTimestamp(selectedNode.properties.at ?? selectedNode.at)}
+                </span>
+              </div>
+
+              {directBasedOnFacts.length > 0 ? (
+                <div className="rule-row">
+                  <div className="px-inset py-2">
+                    <span className="type-label-sm text-text-3">
+                      Relied on ({directBasedOnFacts.length})
+                    </span>
+                  </div>
+                  <ItemGroup variant="plain">
+                    {directBasedOnFacts.map((fact) => {
+                      const st = statusBadge(fact.status, fact.kind);
+                      return (
+                        <Item key={fact.id} size="sm">
+                          <ItemContent>
+                            <ItemTitle>
+                              <ItemLink
+                                href={`#item-${fact.id}`}
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  onSelectNode(fact.id);
+                                }}
+                              >
+                                {formatNodeHeadline(fact)}
+                              </ItemLink>
+                            </ItemTitle>
+                            <ItemDescription>{fact.properties.slot ?? null}</ItemDescription>
+                          </ItemContent>
+                          <ItemMeta>
+                            <Tag size="sm" variant={tagVariantForStatus(fact.status)}>
+                              {st.label}
+                            </Tag>
+                          </ItemMeta>
+                        </Item>
+                      );
+                    })}
+                  </ItemGroup>
+                </div>
+              ) : null}
+            </>
+          ) : null}
+
+          {/* Component (Entity) memories list */}
+          {selectedNode.kind === 'Entity' ? (
+            <div className="rule-row">
+              <div className="px-inset py-2">
+                <span className="type-label-sm text-text-3">
+                  Memories ({entityMemories.length})
+                </span>
+              </div>
+              {entityMemories.length > 0 ? (
                 <ItemGroup variant="plain">
-                  {directBasedOnFacts.map((fact) => {
+                  {entityMemories.map((fact) => {
                     const st = statusBadge(fact.status, fact.kind);
                     return (
                       <Item key={fact.id} size="sm">
@@ -610,25 +658,104 @@ export function Inspector({
                     );
                   })}
                 </ItemGroup>
-              </div>
-            ) : null}
-          </>
-        ) : null}
-
-        {/* Component (Entity) memories list */}
-        {selectedNode.kind === 'Entity' ? (
-          <div className="rule-row">
-            <div className="px-inset py-2">
-              <span className="type-label-sm text-text-3">
-                Component memories ({entityMemories.length})
-              </span>
+              ) : (
+                <p className="px-inset pb-3 type-caption text-text-3">
+                  No memories for this component at this checkpoint.
+                </p>
+              )}
             </div>
-            {entityMemories.length > 0 ? (
+          ) : null}
+
+          {/* Source (Episode) / Undo record properties */}
+          {selectedNode.kind === 'Episode' || selectedNode.kind === 'Review' ? (
+            <div className="rule-row px-inset py-2">
+              <DataList variant="plain" orientation="vertical">
+                {Object.entries(selectedNode.properties)
+                  .filter(([, value]) => value !== null && value !== '')
+                  .map(([key, value]) => (
+                    <DataListItem key={key}>
+                      <DataListLabel>{formatPropertyLabel(key)}</DataListLabel>
+                      <DataListValue prose={key === 'text' || key === 'reason' || key === 'summary'}>
+                        {key === 'at' && value ? formatUtcTimestamp(value) : value}
+                      </DataListValue>
+                    </DataListItem>
+                  ))}
+              </DataList>
+            </div>
+          ) : null}
+
+          {/* Root Source from trace */}
+          {trace?.root_episode ? (
+            <div className="rule-row flex flex-col gap-2 p-inset">
+              <div className="flex items-center justify-between gap-2">
+                <span className="type-label-sm text-text-3">Where this came from</span>
+                {selectedNode.id !== trace.root_episode.id ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => onSelectNode(trace.root_episode!.id)}
+                  >
+                    Open source
+                  </Button>
+                ) : null}
+              </div>
+              <DataList variant="plain" orientation="vertical">
+                <DataListItem>
+                  <DataListLabel>Tool</DataListLabel>
+                  <DataListValue>{trace.root_episode.tool}</DataListValue>
+                </DataListItem>
+                <DataListItem>
+                  <DataListLabel>Source</DataListLabel>
+                  <DataListValue>{trace.root_episode.source}</DataListValue>
+                </DataListItem>
+                <DataListItem>
+                  <DataListLabel>Recorded</DataListLabel>
+                  <DataListValue>{formatUtcTimestamp(trace.root_episode.at)}</DataListValue>
+                </DataListItem>
+              </DataList>
+            </div>
+          ) : null}
+
+          {/* Forward impact */}
+          {trace && (trace.facts.length > 0 || trace.decisions.length > 0) ? (
+            <div className="rule-row flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2 px-inset pt-3">
+                <span className="type-label-sm text-text-3">What this affected</span>
+                <span className="type-code-sm text-text-2">
+                  {trace.facts.length} memories / {trace.decisions.length} decisions
+                </span>
+              </div>
               <ItemGroup variant="plain">
-                {entityMemories.map((fact) => {
-                  const st = statusBadge(fact.status, fact.kind);
+                {trace.decisions.map((dec) => {
+                  const st = statusBadge(dec.status, 'Decision');
                   return (
-                    <Item key={fact.id} size="sm">
+                    <Item key={dec.id} size="sm" selected={dec.id === selectedNode.id}>
+                      <ItemContent>
+                        <ItemTitle>
+                          <ItemLink
+                            href={`#item-${dec.id}`}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              onSelectNode(dec.id);
+                            }}
+                          >
+                            {dec.summary}
+                          </ItemLink>
+                        </ItemTitle>
+                        <ItemDescription>{formatUtcTimestamp(dec.at)}</ItemDescription>
+                      </ItemContent>
+                      <ItemMeta>
+                        <Tag size="sm" variant={tagVariantForStatus(dec.status)}>
+                          {st.label}
+                        </Tag>
+                      </ItemMeta>
+                    </Item>
+                  );
+                })}
+                {trace.facts.map((fact) => {
+                  const st = statusBadge(fact.status, 'Fact');
+                  return (
+                    <Item key={fact.id} size="sm" selected={fact.id === selectedNode.id}>
                       <ItemContent>
                         <ItemTitle>
                           <ItemLink
@@ -638,10 +765,10 @@ export function Inspector({
                               onSelectNode(fact.id);
                             }}
                           >
-                            {formatNodeHeadline(fact)}
+                            {fact.text}
                           </ItemLink>
                         </ItemTitle>
-                        <ItemDescription>{fact.properties.slot ?? null}</ItemDescription>
+                        <ItemDescription>{fact.slot}</ItemDescription>
                       </ItemContent>
                       <ItemMeta>
                         <Tag size="sm" variant={tagVariantForStatus(fact.status)}>
@@ -652,162 +779,42 @@ export function Inspector({
                   );
                 })}
               </ItemGroup>
-            ) : (
-              <p className="px-inset pb-3 type-caption text-text-3">
-                No memories attached to this component at this point in time.
-              </p>
-            )}
-          </div>
-        ) : null}
+            </div>
+          ) : traceLoading ? (
+            <div className="rule-row p-inset">
+              <p className="type-caption text-text-3">Tracing source and affected decisions...</p>
+            </div>
+          ) : null}
 
-        {/* Source (Episode) / Quarantine Review properties */}
-        {selectedNode.kind === 'Episode' || selectedNode.kind === 'Review' ? (
-          <div className="rule-row px-inset py-2">
-            <DataList variant="plain" orientation="vertical">
-              {Object.entries(selectedNode.properties)
-                .filter(([, value]) => value !== null && value !== '')
-                .map(([key, value]) => (
-                  <DataListItem key={key}>
-                    <DataListLabel>{formatPropertyLabel(key)}</DataListLabel>
-                    <DataListValue prose={key === 'text' || key === 'reason' || key === 'summary'}>
-                      {key === 'at' && value ? formatUtcTimestamp(value) : value}
-                    </DataListValue>
-                  </DataListItem>
-                ))}
-            </DataList>
-          </div>
-        ) : null}
-
-        {/* Root Source from trace */}
-        {trace?.root_episode ? (
-          <div className="rule-row flex flex-col gap-2 p-inset">
-            <div className="flex items-center justify-between gap-2">
-              <span className="type-label-sm text-text-3">Learned from source</span>
-              {selectedNode.id !== trace.root_episode.id ? (
+          {/* Block & restore action */}
+          {canQuarantine && quarantineTargetId ? (
+            <div className="rule-row flex flex-col gap-3 p-inset">
+              <Field>
+                <FieldLabel>Why is this wrong?</FieldLabel>
+                <Input
+                  value={reason}
+                  onValueChange={(next) => setReason(next)}
+                  placeholder="Explain why this source is wrong"
+                />
+                <FieldDescription>
+                  Blocks every memory from this source, marks affected decisions for review, and
+                  restores the previous verified version.
+                </FieldDescription>
+              </Field>
+              <div className="flex items-center justify-end gap-2">
                 <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => onSelectNode(trace.root_episode!.id)}
+                  variant="destructive"
+                  pending={quarantinePending}
+                  disabled={reason.trim().length === 0}
+                  onClick={() => void onQuarantine(quarantineTargetId, reason.trim())}
                 >
-                  Inspect source
+                  <Icon icon={WarningAlt} size={14} />
+                  Block &amp; restore
                 </Button>
-              ) : null}
+              </div>
             </div>
-            <DataList variant="plain" orientation="vertical">
-              <DataListItem>
-                <DataListLabel>Tool</DataListLabel>
-                <DataListValue>{trace.root_episode.tool}</DataListValue>
-              </DataListItem>
-              <DataListItem>
-                <DataListLabel>Source</DataListLabel>
-                <DataListValue>{trace.root_episode.source}</DataListValue>
-              </DataListItem>
-              <DataListItem>
-                <DataListLabel>Recorded</DataListLabel>
-                <DataListValue>{formatUtcTimestamp(trace.root_episode.at)}</DataListValue>
-              </DataListItem>
-            </DataList>
-          </div>
-        ) : null}
-
-        {/* Forward impact and provenance */}
-        {trace && (trace.facts.length > 0 || trace.decisions.length > 0) ? (
-          <div className="rule-row flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2 px-inset pt-3">
-              <span className="type-label-sm text-text-3">Impact and provenance</span>
-              <span className="type-code-sm text-text-2">
-                {trace.facts.length} memories / {trace.decisions.length} decisions
-              </span>
-            </div>
-            <ItemGroup variant="plain">
-              {trace.decisions.map((dec) => {
-                const st = statusBadge(dec.status, 'Decision');
-                return (
-                  <Item key={dec.id} size="sm" selected={dec.id === selectedNode.id}>
-                    <ItemContent>
-                      <ItemTitle>
-                        <ItemLink
-                          href={`#item-${dec.id}`}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            onSelectNode(dec.id);
-                          }}
-                        >
-                          {dec.summary}
-                        </ItemLink>
-                      </ItemTitle>
-                      <ItemDescription>{formatUtcTimestamp(dec.at)}</ItemDescription>
-                    </ItemContent>
-                    <ItemMeta>
-                      <Tag size="sm" variant={tagVariantForStatus(dec.status)}>
-                        {st.label}
-                      </Tag>
-                    </ItemMeta>
-                  </Item>
-                );
-              })}
-              {trace.facts.map((fact) => {
-                const st = statusBadge(fact.status, 'Fact');
-                return (
-                  <Item key={fact.id} size="sm" selected={fact.id === selectedNode.id}>
-                    <ItemContent>
-                      <ItemTitle>
-                        <ItemLink
-                          href={`#item-${fact.id}`}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            onSelectNode(fact.id);
-                          }}
-                        >
-                          {fact.text}
-                        </ItemLink>
-                      </ItemTitle>
-                      <ItemDescription>{fact.slot}</ItemDescription>
-                    </ItemContent>
-                    <ItemMeta>
-                      <Tag size="sm" variant={tagVariantForStatus(fact.status)}>
-                        {st.label}
-                      </Tag>
-                    </ItemMeta>
-                  </Item>
-                );
-              })}
-            </ItemGroup>
-          </div>
-        ) : traceLoading ? (
-          <div className="rule-row p-inset">
-            <p className="type-caption text-text-3">Tracing source and affected decisions...</p>
-          </div>
-        ) : null}
-
-        {/* Quarantine & Rollback action */}
-        {canQuarantine && quarantineTargetId ? (
-          <div className="rule-row flex flex-col gap-3 p-inset">
-            <Field>
-              <FieldLabel>Quarantine reason</FieldLabel>
-              <Input
-                value={reason}
-                onValueChange={(next) => setReason(next)}
-                placeholder="Explain why this memory source is wrong"
-              />
-              <FieldDescription>
-                Rejects every memory from this source, flags affected decisions, and restores the
-                previous valid version.
-              </FieldDescription>
-            </Field>
-            <div className="flex items-center justify-end gap-2">
-              <Button
-                variant="destructive"
-                pending={quarantinePending}
-                disabled={reason.trim().length === 0}
-                onClick={() => void onQuarantine(quarantineTargetId, reason.trim())}
-              >
-                <Icon icon={WarningAlt} size={14} />
-                Quarantine and rollback
-              </Button>
-            </div>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </FrameBody>
     </Frame>
   );

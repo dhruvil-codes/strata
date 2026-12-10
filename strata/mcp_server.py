@@ -198,6 +198,46 @@ class StrataProxyClient:
                 "cypher_used": cypher_used,
             }
 
+    def context(
+        self,
+        query: str = "",
+        entity: str | None = None,
+        limit: int = 30,
+    ) -> dict[str, Any]:
+        url = self.active_server_url()
+        if url is not None:
+            params: dict[str, Any] = {"q": query, "limit": limit}
+            if entity is not None:
+                params["entity"] = entity
+            with httpx.Client(timeout=self.request_timeout) as client:
+                resp = client.get(f"{url}/api/context", params=params)
+                if resp.status_code == 404:
+                    # Graceful fallback when proxying to an older Strata server without /api/context.
+                    recall_resp = client.get(f"{url}/api/recall", params=params)
+                    self._raise_for_api_error(recall_resp)
+                    facts = recall_resp.json().get("facts", [])
+                    lines = ["# Strata Project Memory", ""] if facts else []
+                    for f in facts:
+                        src = (f.get("from_episode") or {}).get("source")
+                        suffix = f" ({src})" if src else ""
+                        lines.append(f"- `{f.get('slot', '')}`: {f.get('text', '')}{suffix}")
+                    return {
+                        "query": query,
+                        "entity": entity,
+                        "counts": {"facts_active": len(facts), "facts_quarantined": 0, "decisions_ok": 0, "decisions_poisoned": 0},
+                        "facts": facts,
+                        "related_facts": [],
+                        "decisions": [],
+                        "needs_review": [],
+                        "markdown": "\n".join(lines).strip(),
+                        "cypher_used": recall_resp.json().get("cypher_used", ""),
+                    }
+                self._raise_for_api_error(resp)
+                return resp.json()
+
+        with StrataStore(self.db_path) as store:
+            return store.context_briefing(query=query, entity=entity, limit=limit)
+
     def record_decision(
         self,
         summary: str,
@@ -325,12 +365,21 @@ def create_mcp_server(
         )
 
     @mcp_server.tool()
+    def strata_context(
+        query: str = "",
+        entity: str | None = None,
+        limit: int = 30,
+    ) -> dict[str, Any]:
+        """Load a concise project memory briefing (active facts, decisions, and any warnings) before starting work."""
+        return client.context(query=query, entity=entity, limit=limit)
+
+    @mcp_server.tool()
     def strata_recall(
         query: str = "",
         entity: str | None = None,
         as_of: str | None = None,
     ) -> dict[str, Any]:
-        """Recall active (or historical as_of) facts with provenance and supersedes history."""
+        """Recall active (or historical as_of) facts with source provenance and version history."""
         return client.recall(query=query, entity=entity, as_of=as_of)
 
     @mcp_server.tool()

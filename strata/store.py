@@ -4,9 +4,39 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+import re
 import time
 from typing import Any
 import uuid
+
+_STOP_WORDS = frozenset({
+    "a", "an", "and", "are", "as", "at", "be", "by", "do", "for", "from",
+    "how", "in", "is", "it", "of", "on", "or", "that", "the", "this", "to",
+    "use", "used", "using", "was", "we", "what", "when", "where", "which", "with",
+})
+
+
+def _tokenize_query(query: str) -> list[str]:
+    """Extract normalized lowercase search terms (plus 4-char stems for longer words)."""
+    raw_words = [w.lower() for w in re.findall(r"[a-zA-Z0-9_./-]+", query)]
+    terms: list[str] = []
+    seen: set[str] = set()
+    for word in raw_words:
+        parts = [p for p in re.split(r"[_./-]+", word) if len(p) >= 2]
+        candidates = [word] if len(word) >= 2 else []
+        candidates.extend(parts)
+        for cand in candidates:
+            if cand in _STOP_WORDS:
+                continue
+            if cand not in seen:
+                seen.add(cand)
+                terms.append(cand)
+            if len(cand) >= 7:
+                stem = cand[:4]
+                if stem not in _STOP_WORDS and stem not in seen:
+                    seen.add(stem)
+                    terms.append(stem)
+    return terms
 
 from strata.db_worker import RelateWorker
 
@@ -672,15 +702,30 @@ class StrataStore:
         else:
             entity_match = ""
 
+        terms = _tokenize_query(q) if q else []
+        use_multi_term = len(terms) > 1
         q_filter_clause = ""
         if q:
             params["q"] = q
-            q_filter_clause = (
-                "WHERE (toLower(f.text) CONTAINS toLower($q) "
-                "OR toLower(f.slot) CONTAINS toLower($q) "
-                "OR any(a IN about WHERE toLower(coalesce(a.name, '')) CONTAINS toLower($q) "
-                "OR toLower(coalesce(a.key, '')) CONTAINS toLower($q))) "
-            )
+            if use_multi_term:
+                params["terms"] = terms
+                params["limit"] = max(limit * 4, 40)
+                q_filter_clause = (
+                    "WHERE (toLower(f.text) CONTAINS toLower($q) "
+                    "OR toLower(f.slot) CONTAINS toLower($q) "
+                    "OR any(term IN $terms WHERE "
+                    "toLower(f.text) CONTAINS term "
+                    "OR toLower(f.slot) CONTAINS term "
+                    "OR any(a IN about WHERE toLower(coalesce(a.name, '')) CONTAINS term "
+                    "OR toLower(coalesce(a.key, '')) CONTAINS term))) "
+                )
+            else:
+                q_filter_clause = (
+                    "WHERE (toLower(f.text) CONTAINS toLower($q) "
+                    "OR toLower(f.slot) CONTAINS toLower($q) "
+                    "OR any(a IN about WHERE toLower(coalesce(a.name, '')) CONTAINS toLower($q) "
+                    "OR toLower(coalesce(a.key, '')) CONTAINS toLower($q))) "
+                )
 
         cypher = (
             "MATCH (f:Fact) "
@@ -704,10 +749,11 @@ class StrataStore:
 
         def _op(conn: Any) -> list[dict[str, Any]]:
             raw_rows = _rows(conn, cypher, params)
-            results: list[dict[str, Any]] = []
+            scored: list[tuple[float, int, dict[str, Any]]] = []
             seen_ids: set[str] = set()
+            q_lower = q.lower()
 
-            for row in raw_rows:
+            for idx, row in enumerate(raw_rows):
                 fid = row["id"]
                 if fid in seen_ids:
                     continue
@@ -742,28 +788,172 @@ class StrataStore:
                     else None
                 )
 
-                results.append(
-                    {
-                        "id": fid,
-                        "slot": row["slot"],
-                        "text": row["text"],
-                        "status": row["status"],
-                        "valid_from": _iso(row["valid_from"]),
-                        "valid_to": _iso(row["valid_to"]),
-                        "recorded_at": _iso(row["recorded_at"]),
-                        "closed_at": _iso(row["closed_at"]),
-                        "about": about_list,
-                        "from_episode": from_episode,
-                        "supersedes": supersedes,
-                    }
-                )
-                if len(results) >= limit:
-                    break
+                fact_obj = {
+                    "id": fid,
+                    "slot": row["slot"],
+                    "text": row["text"],
+                    "status": row["status"],
+                    "valid_from": _iso(row["valid_from"]),
+                    "valid_to": _iso(row["valid_to"]),
+                    "recorded_at": _iso(row["recorded_at"]),
+                    "closed_at": _iso(row["closed_at"]),
+                    "about": about_list,
+                    "from_episode": from_episode,
+                    "supersedes": supersedes,
+                }
 
-            return results
+                score = 0.0
+                if q_lower:
+                    text_l = (row.get("text") or "").lower()
+                    slot_l = (row.get("slot") or "").lower()
+                    ent_l = " ".join(
+                        f"{a.get('name') or ''} {a.get('key') or ''}".lower() for a in about_list
+                    )
+                    if q_lower in text_l or q_lower in slot_l:
+                        score += 10.0
+                    if q_lower in ent_l:
+                        score += 6.0
+                    for term in terms:
+                        if term in text_l:
+                            score += 3.0
+                        if term in slot_l:
+                            score += 2.5
+                        if term in ent_l:
+                            score += 2.0
+
+                scored.append((score, -idx, fact_obj))
+
+            if use_multi_term:
+                scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+
+            return [item[2] for item in scored[:limit]]
 
         facts = self._worker.run(_op)
         return facts, cypher, as_of_ts
+
+    def context_briefing(
+        self,
+        query: str = "",
+        entity: str | None = None,
+        limit: int = 30,
+    ) -> dict[str, Any]:
+        """Build a compact, structured + Markdown project memory briefing for coding agents."""
+        facts, cypher_used, _ = self.recall_with_meta(query=query, entity=entity, limit=limit)
+        matched_entity_keys = {
+            str(a["key"]) for f in facts for a in (f.get("about") or []) if a.get("key")
+        }
+
+        def _load_extra(conn: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, int]]:
+            decisions = _rows(
+                conn,
+                "MATCH (d:Decision) "
+                "OPTIONAL MATCH (d)-[:BASED_ON]->(f:Fact)-[:ABOUT]->(e:Entity) "
+                "RETURN d.id AS id, d.summary AS summary, d.at AS at, d.status AS status, "
+                "collect(DISTINCT e.name) AS entities "
+                "ORDER BY d.at DESC LIMIT $dlim",
+                {"dlim": min(max(limit, 10), 25)},
+            )
+            peer_facts: list[dict[str, Any]] = []
+            if query.strip() and matched_entity_keys:
+                peer_facts = _rows(
+                    conn,
+                    "MATCH (f:Fact)-[:ABOUT]->(e:Entity) "
+                    "WHERE f.closedAt IS NULL AND f.status = 'active' AND e.key IN $ekeys "
+                    "OPTIONAL MATCH (f)-[:FROM]->(ep:Episode) "
+                    "RETURN DISTINCT f.id AS id, f.slot AS slot, f.text AS text, "
+                    "f.recordedAt AS recorded_at, "
+                    "e.name AS entity_name, e.key AS entity_key, ep.source AS source "
+                    "ORDER BY recorded_at DESC LIMIT 15",
+                    {"ekeys": sorted(matched_entity_keys)},
+                )
+            counts_row = {
+                "facts_active": len(_rows(conn, "MATCH (f:Fact) WHERE f.status = 'active' RETURN f.id AS id")),
+                "facts_quarantined": len(_rows(conn, "MATCH (f:Fact) WHERE f.status = 'quarantined' RETURN f.id AS id")),
+                "decisions_ok": len(_rows(conn, "MATCH (d:Decision) WHERE d.status = 'ok' RETURN d.id AS id")),
+                "decisions_poisoned": len(_rows(conn, "MATCH (d:Decision) WHERE d.status = 'poisoned' RETURN d.id AS id")),
+            }
+            return decisions, peer_facts, counts_row
+
+        raw_decisions, peer_facts, counts = self._worker.run(_load_extra)
+
+        # Merge direct matches + 1-hop entity peers (deduplicated) for richer query context.
+        seen_fids = {f["id"] for f in facts}
+        related: list[dict[str, Any]] = []
+        for pf in peer_facts:
+            if pf["id"] not in seen_fids:
+                seen_fids.add(pf["id"])
+                related.append(pf)
+
+        decisions = [
+            {
+                "id": d["id"],
+                "summary": d["summary"],
+                "at": _iso(d["at"]),
+                "status": d["status"],
+                "entities": [name for name in (d.get("entities") or []) if name],
+            }
+            for d in raw_decisions
+        ]
+        needs_review = [d for d in decisions if d["status"] == "poisoned"]
+        ok_decisions = [d for d in decisions if d["status"] != "poisoned"]
+
+        # Group active facts by component name.
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for f in facts:
+            names = [a["name"] for a in (f.get("about") or []) if a.get("name")] or ["General"]
+            for name in names:
+                grouped.setdefault(name, []).append(f)
+
+        lines: list[str] = []
+        if facts or decisions:
+            lines.append("# Strata Project Memory")
+            lines.append(
+                f"Active memories: {counts['facts_active']} | Decisions: {counts['decisions_ok']} "
+                f"| Blocked: {counts['facts_quarantined']} | Needs review: {counts['decisions_poisoned']}"
+            )
+            if needs_review:
+                lines.append("")
+                lines.append("## Needs Review (backed by blocked sources)")
+                for d in needs_review:
+                    lines.append(f"- [NEEDS REVIEW] {d['summary']} ({d['id']})")
+            if grouped:
+                lines.append("")
+                lines.append("## Active Memories")
+                for comp in sorted(grouped.keys()):
+                    lines.append(f"### {comp}")
+                    for f in grouped[comp]:
+                        src = (f.get("from_episode") or {}).get("source") or "session"
+                        lines.append(f"- {f['text']} (source: {src})")
+            if related:
+                lines.append("")
+                lines.append("## Related Context (same components)")
+                for pf in related[:8]:
+                    src = pf.get("source") or "session"
+                    lines.append(f"- [{pf['entity_name']}] {pf['text']} (source: {src})")
+            if ok_decisions:
+                lines.append("")
+                lines.append("## Recent Decisions")
+                for d in ok_decisions[:10]:
+                    lines.append(f"- {d['summary']}")
+            lines.append("")
+            lines.append(
+                "Use `strata_remember` / `strata_remember_batch` to save new facts with their source, "
+                "and `strata_record_decision` after code or config changes."
+            )
+
+        markdown = "\n".join(lines).strip()
+        return {
+            "db_path": str(self.db_path),
+            "query": query.strip() or None,
+            "entity": entity,
+            "counts": counts,
+            "facts": facts,
+            "related_facts": related,
+            "decisions": decisions,
+            "needs_review": needs_review,
+            "markdown": markdown,
+            "cypher_used": cypher_used,
+        }
 
     def recall(
         self,

@@ -9,9 +9,9 @@ export function baseKindLabel(kind: NodeKind): string {
     case 'Fact':
       return 'Memory';
     case 'Decision':
-      return 'Code Decision';
+      return 'Decision';
     case 'Review':
-      return 'Quarantine Review';
+      return 'Undo record';
   }
 }
 
@@ -22,14 +22,14 @@ export function kindLabel(kind: NodeKind, status?: NodeStatus | string | null): 
     case 'Episode':
       return 'Source';
     case 'Fact':
-      if (status === 'quarantined') return 'Rejected';
-      if (status === 'superseded') return 'Old Version';
-      return 'Current Memory';
+      if (status === 'quarantined') return 'Blocked';
+      if (status === 'superseded') return 'Replaced';
+      return 'Active';
     case 'Decision':
-      if (status === 'poisoned' || status === 'quarantined') return 'Affected Decision';
-      return 'Code Decision';
+      if (status === 'poisoned' || status === 'quarantined') return 'Needs review';
+      return 'Decision';
     case 'Review':
-      return 'Quarantine Review';
+      return 'Undo record';
   }
 }
 
@@ -42,15 +42,15 @@ export function statusBadge(
 } {
   switch (status) {
     case 'active':
-      return { kind: 'ok', label: 'Current Memory' };
+      return { kind: 'ok', label: 'Active' };
     case 'ok':
-      return { kind: 'ok', label: kind === 'Decision' ? 'Code Decision' : 'Current' };
+      return { kind: 'ok', label: kind === 'Decision' ? 'Decision' : 'Active' };
     case 'superseded':
-      return { kind: 'idle', label: 'Old Version' };
+      return { kind: 'idle', label: 'Replaced' };
     case 'quarantined':
-      return { kind: 'fail', label: 'Rejected' };
+      return { kind: 'fail', label: 'Blocked' };
     case 'poisoned':
-      return { kind: 'fail', label: 'Affected Decision' };
+      return { kind: 'fail', label: 'Needs review' };
     default:
       return { kind: 'idle', label: kind ? baseKindLabel(kind) : 'Recorded' };
   }
@@ -76,20 +76,20 @@ export function edgeLabel(type: EdgeType): string {
     case 'ABOUT':
       return 'About';
     case 'FROM':
-      return 'Learned from';
+      return 'From';
     case 'SUPERSEDES':
       return 'Replaced';
     case 'BASED_ON':
-      return 'Based on';
+      return 'Used';
     case 'REJECTS':
-      return 'Rejected';
+      return 'Blocked';
     case 'MENTIONS':
       return 'Mentions';
   }
 }
 
 export function modeLabel(mode: GraphMode): string {
-  return mode === 'belief' ? "Agent's View" : 'Verified Truth';
+  return mode === 'belief' ? 'What agent thought' : 'What was actually true';
 }
 
 export function formatNodeHeadline(node: GraphNode): string {
@@ -116,7 +116,7 @@ export function formatPropertyLabel(key: string): string {
     case 'validTo':
       return 'Valid until';
     case 'recordedAt':
-      return 'Learned at';
+      return 'Saved at';
     case 'closedAt':
       return 'Closed at';
     case 'entityKey':

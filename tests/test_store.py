@@ -546,3 +546,15 @@ def test_recall_pushes_query_and_limit_into_cypher(tmp_path: Path) -> None:
         by_entity_name, _, _ = store.recall_with_meta(query="BillingWorker", limit=5)
         assert len(by_entity_name) == 1
         assert by_entity_name[0]["slot"] == "billing/currency"
+
+        # Multi-token + stem matching: "payment authentication" finds paymentservice/auth.
+        multi, multi_cypher, _ = store.recall_with_meta(query="payment authentication", limit=5)
+        assert "any(term IN $terms" in multi_cypher
+        assert len(multi) >= 1
+        assert multi[0]["slot"] == "paymentservice/auth"
+
+        # Context briefing groups active memories and formats readable Markdown.
+        briefing = store.context_briefing(query="payment authentication")
+        assert briefing["counts"]["facts_active"] == 3
+        assert "PaymentService" in briefing["markdown"]
+        assert "OAuth2" in briefing["markdown"]

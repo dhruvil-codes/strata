@@ -32,15 +32,15 @@ SENTINEL_BEGIN = "<!-- strata:begin -->"
 SENTINEL_END = "<!-- strata:end -->"
 
 AGENT_DIRECTIVE = f"""{SENTINEL_BEGIN}
-## Strata Memory Protocol
+## Strata Project Memory
 
-This repository uses Strata (`./strata.rl`) for bitemporal project memory.
+This repository uses Strata (`./strata.rl`) for persistent local project memory.
 Read `SKILL.md` for full instructions:
-- Call `strata_recall` before changing architecture, configs, auth, or API integrations.
+- At the start of a task (or before changing architecture, configs, auth, or APIs), call `strata_context` or `strata_recall` to check what is already known.
 - Prefer `strata_remember_batch` (or `strata batch`) to save multiple facts and linked decisions in one fast transaction; use `strata_remember` for single facts (always include `tool` and `source`).
-- Call `strata_record_decision` when making concrete code/config changes based on recalled facts.
-- Call `strata_trace` and `strata_quarantine` when a remembered fact turns out to be wrong.
-- When reporting back to the user, summarize saved or recalled memories in plain English grouped by component (do not dump raw `fact_xxxx` IDs unless asked).
+- Call `strata_record_decision` after concrete code or config changes based on saved facts.
+- If a saved fact turns out to be stale or wrong, call `strata_trace` and `strata_quarantine` to block the bad source and restore the previous valid memory.
+- Summarize saved or recalled memories in plain English grouped by area (do not dump raw IDs unless asked).
 {SENTINEL_END}
 """
 
@@ -55,7 +55,7 @@ Store, recall, trace, and quarantine project facts in `./strata.rl`.
 
 ## Workflow
 
-1. **Recall before editing.** Before changing architecture, configs, auth, or API integrations, call `strata_recall(query=..., entity=...)` (optional `as_of` ISO-8601 UTC timestamp) to check active memories and where they came from.
+1. **Load context before editing.** At the start of a task or before changing architecture, configs, auth, or APIs, call `strata_context(query=..., entity=...)` (for a compact project briefing) or `strata_recall(query=..., entity=...)` (optional `as_of` ISO-8601 UTC timestamp) to check active memories and where they came from.
 2. **Batch multiple memories in one call.** When recording two or more facts or facts with linked decisions, prefer `strata_remember_batch(facts, decisions=...)` (or `strata batch`). It writes everything in a single fast transaction, deduplicates shared sources, and lets decisions link via `fact_refs` or `fact_slots`.
 3. **Remember single facts with provenance.** For one-off facts, call `strata_remember(entity, slot, text, tool, source)` (optional `valid_from`):
    - `entity`: component or service name (for example, `"PaymentService"`).
@@ -73,6 +73,7 @@ When MCP tools are not wired up, run the CLI directly (auto-outputs JSON when pi
 
 ```bash
 strata status
+strata context
 strata recall --entity PaymentService
 strata batch --file memories.json
 strata remember --entity PaymentService --slot paymentservice/auth_mode --text "..." --tool Read --source docs/auth.md
@@ -251,6 +252,57 @@ def _detect_agents(project_dir: Path, home_dir: Path | None = None) -> list[str]
             detected.append(name)
 
     return detected
+
+
+def _merge_claude_hooks(path: Path) -> str:
+    """Safely merge idempotent SessionStart and PreCompact Strata context hooks into .claude/settings.json."""
+    hook_cmd = "strata context --hook"
+    existed = path.exists()
+    data: dict[str, Any] = {}
+    if existed:
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                data = loaded
+        except (OSError, json.JSONDecodeError):
+            data = {}
+
+    hooks = data.get("hooks")
+    if not isinstance(hooks, dict):
+        hooks = {}
+
+    changed = False
+    for event_name in ("SessionStart", "PreCompact"):
+        entries = hooks.get(event_name)
+        if not isinstance(entries, list):
+            entries = []
+        already = False
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            inner = entry.get("hooks")
+            if isinstance(inner, list) and any(
+                isinstance(h, dict) and h.get("command") == hook_cmd for h in inner
+            ):
+                already = True
+                break
+        if not already:
+            entries.append(
+                {
+                    "matcher": "",
+                    "hooks": [{"type": "command", "command": hook_cmd}],
+                }
+            )
+            hooks[event_name] = entries
+            changed = True
+
+    if not changed:
+        return "unchanged"
+
+    data["hooks"] = hooks
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    return "updated" if existed else "created"
 
 
 def _merge_global_mcp_configs(home_dir: Path | None = None) -> list[tuple[str, str]]:
@@ -487,10 +539,12 @@ def install_cmd(
     actions.append((".mcp.json", _merge_mcp_json(proj / ".mcp.json")))
     actions.append((".cursor/mcp.json", _merge_mcp_json(proj / ".cursor" / "mcp.json")))
 
-    # Claude Code
+    # Claude Code (instructions + automatic SessionStart/PreCompact memory hooks)
     claude_md = proj / "CLAUDE.md"
+    claude_settings = proj / ".claude" / "settings.json"
     if claude_md.exists() or "Claude Code" in detected:
         actions.append(("CLAUDE.md", _upsert_sentinel_block(claude_md)))
+        actions.append((".claude/settings.json", _merge_claude_hooks(claude_settings)))
 
     # Cursor rules
     cursorrules = proj / ".cursorrules"
@@ -544,6 +598,38 @@ def install_cmd(
         console.print('  [dim]Windsurf MCP:[/dim] {"mcpServers": {"strata": {"command": "strata", "args": ["mcp"]}}}')
 
     console.print("[dim]Next:[/dim] run [bold]strata[/bold] to open the memory explorer.")
+
+
+@app.command("context")
+def context_cmd(
+    query: str = typer.Option("", "--query", "-q", help="Optional focus keywords for the briefing."),
+    entity: str | None = typer.Option(None, "--entity", "-e", help="Filter briefing to one component."),
+    limit: int = typer.Option(30, "--limit", "-n", help="Max memories to include."),
+    db: str | None = typer.Option(None, "--db", help="Path to the .rl database file."),
+    url: str | None = typer.Option(None, "--url", help="Running Strata server URL."),
+    as_json: bool = typer.Option(False, "--json", help="Output structured JSON instead of Markdown."),
+    hook: bool = typer.Option(
+        False,
+        "--hook",
+        help="Hook mode for Claude Code SessionStart/PreCompact (silent when empty, never fails).",
+    ),
+) -> None:
+    """Print a concise project memory briefing for coding agents and session hooks."""
+    try:
+        result = _client(db, url).context(query=query, entity=entity, limit=limit)
+        if as_json:
+            _emit_json(result)
+            return
+        md = result.get("markdown") or ""
+        if md:
+            typer.echo(md)
+        elif not hook:
+            typer.echo("No saved memories yet in this store.")
+    except (StorageLockedError, ValueError, LookupError, RuntimeError) as exc:
+        if hook:
+            return
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
 
 
 @app.command("status")

@@ -207,6 +207,7 @@ def test_mcp_and_proxy_avoid_storage_locked_when_server_running(tmp_path: Path) 
         registered_tools = asyncio.run(mcp_srv.list_tools())
         tool_names = {t.name for t in registered_tools}
         assert tool_names == {
+            "strata_context",
             "strata_remember",
             "strata_remember_batch",
             "strata_recall",
@@ -909,3 +910,44 @@ def test_seed_demo_endpoint_populates_empty_store_and_protects_nonempty(tmp_path
         # Re-seeding a non-empty store returns 409 unless force=true.
         conflict = client.post("/api/demo/seed")
         assert conflict.status_code == 409
+
+        # /api/context returns a crisp Markdown + structured briefing.
+        ctx = client.get("/api/context", params={"q": "payment authentication"})
+        assert ctx.status_code == 200, ctx.text
+        ctx_body = ctx.json()
+        assert ctx_body["counts"]["facts_active"] == 3
+        assert "PaymentService" in ctx_body["markdown"]
+
+
+def test_claude_hooks_merged_and_context_hook_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = CliRunner()
+    proj = tmp_path / "claude_proj"
+    proj.mkdir()
+    (proj / "CLAUDE.md").write_text("# Team rules\n", encoding="utf-8")
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.chdir(proj)
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+    monkeypatch.setenv("PATH", "")
+
+    res = runner.invoke(cli_app, ["install", "--local-only"])
+    assert res.exit_code == 0, res.output
+    settings_path = proj / ".claude" / "settings.json"
+    assert settings_path.is_file()
+    settings = json.loads(settings_path.read_text(encoding="utf-8"))
+    assert "SessionStart" in settings["hooks"]
+    assert "PreCompact" in settings["hooks"]
+
+    # Idempotent on repeat install.
+    res2 = runner.invoke(cli_app, ["install", "--local-only"])
+    assert res2.exit_code == 0, res2.output
+    settings2 = json.loads(settings_path.read_text(encoding="utf-8"))
+    assert len(settings2["hooks"]["SessionStart"]) == 1
+
+    # `strata context --hook` is completely silent on an empty store.
+    empty_hook = runner.invoke(cli_app, ["context", "--hook", "--db", str(proj / "strata.rl")])
+    assert empty_hook.exit_code == 0
+    assert empty_hook.output.strip() == ""

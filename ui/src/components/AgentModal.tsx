@@ -22,6 +22,10 @@ interface AgentModalProps {
 const INSTALL_COMMAND = `$ strata install
 $ strata`;
 
+const AGENT_PROMPT_SNIPPET = `Before making changes, call strata_context (or strata_recall) to load verified project memory.
+Whenever you learn an architectural fact, constraint, or bug fix, save it with strata_remember.
+After shipping a non-trivial change, record why with strata_record_decision referencing the fact IDs you relied on.`;
+
 const MCP_CONFIG_SNIPPET = JSON.stringify(
   {
     mcpServers: {
@@ -46,31 +50,39 @@ export function AgentModal({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="lg">
         <DialogHeader meta={dbPath ?? 'strata.rl'}>
-          <DialogTitle>Connect coding agents</DialogTitle>
+          <DialogTitle>Connect your coding agent</DialogTitle>
         </DialogHeader>
 
         <DialogBody className="flex flex-col gap-4">
           <DialogDescription>
-            Wire any MCP-compatible agent to this single-file Relate store or inspect the live Cypher query powering the current view.
+            Connect Claude Code, Cursor, Gemini CLI, Codex, or Droid to this local memory file.
           </DialogDescription>
 
           <Tabs defaultValue="install">
             <TabsList>
-              <TabsTrigger value="install">Install</TabsTrigger>
+              <TabsTrigger value="install">Quick setup</TabsTrigger>
+              <TabsTrigger value="prompt">Tell your agent</TabsTrigger>
               <TabsTrigger value="mcp">MCP config</TabsTrigger>
               <TabsTrigger value="cypher">Live Cypher</TabsTrigger>
             </TabsList>
 
             <TabsContent value="install" className="flex flex-col gap-3 pt-3">
               <p className="type-body-sm text-text-2">
-                Initialize the local store, write project MCP configs, and start the unified web app and API server.
+                Run once in your project folder. Creates <code>strata.rl</code>, wires MCP configs and Claude Code session hooks, and opens this view.
               </p>
               <CodeBlock variant="command" code={INSTALL_COMMAND} />
             </TabsContent>
 
+            <TabsContent value="prompt" className="flex flex-col gap-3 pt-3">
+              <p className="type-body-sm text-text-2">
+                Paste this into any chat if your agent is not automatically reading or saving memories yet.
+              </p>
+              <CodeBlock code={AGENT_PROMPT_SNIPPET} filename="agent-prompt.txt" />
+            </TabsContent>
+
             <TabsContent value="mcp" className="flex flex-col gap-3 pt-3">
               <p className="type-body-sm text-text-2">
-                Add this entry to project or editor MCP configuration so Claude Code, Cursor, Gemini CLI, and Codex share one lock-safe store.
+                Add this entry to your editor&apos;s MCP config to connect manually.
               </p>
               <CodeBlock code={MCP_CONFIG_SNIPPET} language="json" filename=".mcp.json" />
             </TabsContent>
@@ -78,8 +90,8 @@ export function AgentModal({
             <TabsContent value="cypher" className="flex flex-col gap-3 pt-3">
               <p className="type-body-sm text-text-2">
                 {cypherSource === 'trace'
-                  ? 'Active provenance and blast-radius query from the selected node.'
-                  : 'Active bitemporal graph query for the current timeline and mode.'}
+                  ? 'Live Relate Cypher query tracing this item and what it affected.'
+                  : 'Live Relate Cypher query backing the current timeline view.'}
               </p>
               <CodeBlock
                 code={cypherUsed || '// No Cypher query loaded yet'}
@@ -90,7 +102,7 @@ export function AgentModal({
           </Tabs>
         </DialogBody>
 
-        <DialogFooter meta="Relate single-file mode">
+        <DialogFooter meta="Local single-file Relate store">
           <DialogClose>Close</DialogClose>
         </DialogFooter>
       </DialogContent>
