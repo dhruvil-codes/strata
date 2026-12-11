@@ -263,13 +263,6 @@ strata trace ep_stale_openai_v028 --db demo\strata-real.rl
 - `./demo/strata.rl`: Committed single-file Relate database with a 4-day coding-agent session (Day 1 valid auth docs, Day 2 stale blog override, Day 3 code decisions ready to trace and quarantine).
 - `./strata.rl`: Per-project memory graph created by `strata install` and gitignored at the repository root.
 
-## AI-assisted development and third-party tools
-
-- **AI use.** Strata was built with significant help from AI coding agents (Factory Droid). Agents wrote and refactored large parts of the Python package, tests, benchmark harness, debugger UI and landing page, and helped verify the benchmark corpus URLs. Dhruvil Mistry directed the design, reviewed the changes, and is responsible for the result.
-- **Relate capabilities used.** Embedded Python engine (`relate-db`) with a single-file `.rl` store, uniqueness constraints, range, `FULLTEXT` and `VECTOR` indexes queried with `SEARCH`, quantified path patterns, `CALL` / `COUNT {}` / `EXISTS {}` / `COLLECT {}` subqueries, native `datetime()`, explicit ACID transactions, and the WebAssembly engine (`@relate/relate-wasm`) for the browser playground.
-- **Third-party libraries.** FastAPI, Uvicorn, Typer, Pydantic, httpx, Rich and the MCP Python SDK (package); React, Vite, Tailwind CSS and lucide-react (UI and landing page); pytest. No hosted models or API keys are needed at runtime.
-- **Prior work.** The repository was started during the contest period; no earlier code was reused.
-
 Relate and Neo4j are trademarks of Neo4j, Inc. Strata is an independent project and is not affiliated with or endorsed by Neo4j.
 
 ## License
