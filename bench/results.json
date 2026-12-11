@@ -1,0 +1,196 @@
+{
+  "run_at": "2026-12-11T14:58:04.335676Z",
+  "corpus_path": "E:\\hackathons\\strata\\bench\\corpus.json",
+  "total_elapsed_seconds": 202.633,
+  "core": {
+    "corpus_summary": {
+      "scenarios": 40,
+      "distinct_bad_sources": 38,
+      "stale_decisions": 80,
+      "unrelated_healthy_facts": 10,
+      "unrelated_healthy_decisions": 10,
+      "ecosystems": 20
+    },
+    "before_remediation": {
+      "strata": {
+        "stale_answers": 40,
+        "total": 40,
+        "stale_answer_rate": 1.0
+      },
+      "latest_write_wins_kv": {
+        "stale_answers": 40,
+        "total": 40,
+        "stale_answer_rate": 1.0
+      },
+      "append_only_bm25": {
+        "stale_answers": 23,
+        "total": 40,
+        "stale_answer_rate": 0.575,
+        "conflicting_versions_in_top5": 40,
+        "conflict_in_top5_rate": 1.0
+      }
+    },
+    "after_remediation": {
+      "strata": {
+        "quarantine_calls": 38,
+        "calls_per_bad_source": 1.0,
+        "stale_answers_after": 0,
+        "stale_answer_rate_after": 0.0,
+        "restored_correct": 40,
+        "correct_restore_rate": 1.0,
+        "decisions_flagged_tp": 80,
+        "decisions_flagged_fp": 0,
+        "decisions_flagged_fn": 0,
+        "decisions_flagged_precision": 1.0,
+        "decisions_flagged_recall": 1.0,
+        "collateral_damage_facts": 0,
+        "collateral_damage_decisions": 0
+      },
+      "latest_write_wins_kv": {
+        "manual_deletes_needed": 40,
+        "correct_restore_rate": 0.0,
+        "decisions_flagged_recall": 0.0,
+        "note": "Prior valid facts were overwritten on Day 2 and cannot be restored without external re-ingestion; no decision lineage."
+      },
+      "append_only_bm25": {
+        "manual_deletes_needed": 40,
+        "correct_restore_rate_after_manual_delete": 1.0,
+        "decisions_flagged_recall": 0.0,
+        "note": "Requires deleting each poisoned document manually; original docs remain if deleted, but no decision blast-radius tracking or time-travel."
+      }
+    },
+    "time_travel": {
+      "as_of_timestamp": "2026-11-11T12:00:00Z",
+      "strata_as_of_correct": 40,
+      "total": 40,
+      "strata_as_of_accuracy": 1.0,
+      "bitemporal_truth_check_timestamp": "2025-06-01T00:00:00Z",
+      "bitemporal_truth_expected": 40,
+      "bitemporal_truth_matched": 40,
+      "bitemporal_belief_facts_at_historical_ts": 0,
+      "latest_write_wins_kv_accuracy": 0.0,
+      "append_only_bm25_accuracy": null
+    },
+    "recall_quality_global": {
+      "exact": {
+        "queries": 40,
+        "strata_hit_at_1": 1.0,
+        "strata_hit_at_5": 1.0,
+        "strata_hit_at_1_count": 40,
+        "strata_hit_at_5_count": 40,
+        "bm25_hit_at_1": 1.0,
+        "bm25_hit_at_5": 1.0,
+        "bm25_hit_at_1_count": 40,
+        "bm25_hit_at_5_count": 40
+      },
+      "paraphrase": {
+        "queries": 40,
+        "strata_hit_at_1": 0.7,
+        "strata_hit_at_5": 0.975,
+        "strata_hit_at_1_count": 28,
+        "strata_hit_at_5_count": 39,
+        "bm25_hit_at_1": 0.825,
+        "bm25_hit_at_5": 0.95,
+        "bm25_hit_at_1_count": 33,
+        "bm25_hit_at_5_count": 38
+      },
+      "typo": {
+        "queries": 40,
+        "strata_hit_at_1": 0.975,
+        "strata_hit_at_5": 1.0,
+        "strata_hit_at_1_count": 39,
+        "strata_hit_at_5_count": 40,
+        "bm25_hit_at_1": 0.8,
+        "bm25_hit_at_5": 0.925,
+        "bm25_hit_at_1_count": 32,
+        "bm25_hit_at_5_count": 37
+      }
+    }
+  },
+  "scale": [
+    {
+      "facts": 5000,
+      "entities": 200,
+      "batch_size": 250,
+      "batches": 20,
+      "total_ingest_seconds": 27.426,
+      "ingest_facts_per_sec": 182.3,
+      "file_size_bytes": 14602240,
+      "file_size_mib": 13.93,
+      "latency_ms": {
+        "remember_batch": {
+          "p50": 1383.108,
+          "p95": 1504.6,
+          "samples": 20
+        },
+        "recall_entity": {
+          "p50": 10.609,
+          "p95": 15.134,
+          "samples": 25
+        },
+        "recall_global": {
+          "p50": 26.253,
+          "p95": 53.536,
+          "samples": 25
+        },
+        "recall_combined": {
+          "p50": 15.443,
+          "p95": 53.172,
+          "samples": 50
+        },
+        "trace": {
+          "p50": 76.297,
+          "p95": 88.928,
+          "samples": 30
+        },
+        "quarantine": {
+          "p50": 334.23,
+          "p95": 377.342,
+          "samples": 10
+        }
+      }
+    },
+    {
+      "facts": 20000,
+      "entities": 200,
+      "batch_size": 250,
+      "batches": 80,
+      "total_ingest_seconds": 127.937,
+      "ingest_facts_per_sec": 156.3,
+      "file_size_bytes": 56619008,
+      "file_size_mib": 54.0,
+      "latency_ms": {
+        "remember_batch": {
+          "p50": 1524.772,
+          "p95": 2257.029,
+          "samples": 80
+        },
+        "recall_entity": {
+          "p50": 21.678,
+          "p95": 35.018,
+          "samples": 25
+        },
+        "recall_global": {
+          "p50": 49.151,
+          "p95": 112.934,
+          "samples": 25
+        },
+        "recall_combined": {
+          "p50": 30.521,
+          "p95": 105.284,
+          "samples": 50
+        },
+        "trace": {
+          "p50": 457.036,
+          "p95": 560.212,
+          "samples": 30
+        },
+        "quarantine": {
+          "p50": 337.665,
+          "p95": 684.373,
+          "samples": 10
+        }
+      }
+    }
+  ]
+}

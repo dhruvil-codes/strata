@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 try:
     from typing_extensions import TypedDict
@@ -17,11 +17,18 @@ import httpx
 try:
     # mcp >= 2.0
     from mcp.server.mcpserver import MCPServer as FastMCP
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    _MCP_IS_V2 = True
 except ImportError:
     # mcp 1.x
     from mcp.server.fastmcp import FastMCP
+    from mcp.server.fastmcp.exceptions import ToolError
+
+    _MCP_IS_V2 = False
 
 from strata import __version__
+from strata.db_worker import StorageLockedError
 from strata.store import StrataStore
 
 DEFAULT_SERVER_URL = "http://127.0.0.1:8765"
@@ -264,6 +271,24 @@ class StrataProxyClient:
         with StrataStore(self.db_path) as store:
             return store.record_decision(summary=summary, fact_ids=fact_ids, at=at)
 
+    def conflicts(
+        self,
+        entity: str | None = None,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        url = self.active_server_url()
+        if url is not None:
+            params: dict[str, Any] = {"limit": limit}
+            if entity is not None:
+                params["entity"] = entity
+            with httpx.Client(timeout=self.request_timeout) as client:
+                resp = client.get(f"{url}/api/conflicts", params=params)
+                self._raise_for_api_error(resp)
+                return resp.json()
+
+        with StrataStore(self.db_path) as store:
+            return store.list_conflicts(entity=entity, limit=limit)
+
     def trace(self, node_id: str) -> dict[str, Any]:
         url = self.active_server_url()
         if url is not None:
@@ -370,12 +395,27 @@ class BatchDecisionItem(TypedDict, total=False):
     at: str
 
 
+def _execute_mcp_tool(fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """Run a Strata tool action, surfacing expected errors as ToolError and stripping Cypher bloat."""
+    try:
+        result = fn()
+    except (ValueError, LookupError, StorageLockedError, RuntimeError, httpx.HTTPError) as exc:
+        raise ToolError(str(exc)) from exc
+    if isinstance(result, dict) and "cypher_used" in result:
+        return {k: v for k, v in result.items() if k != "cypher_used"}
+    return result
+
+
 def create_mcp_server(
     db_path: str | Path | None = None,
     server_url: str | None = None,
 ) -> FastMCP:
-    """Create and configure the Strata FastMCP/MCPServer with all 7 memory tools."""
-    mcp_server = FastMCP("strata")
+    """Create and configure the Strata FastMCP/MCPServer with all 8 memory tools."""
+    if _MCP_IS_V2:
+        mcp_server = FastMCP("strata", version=__version__)
+    else:
+        mcp_server = FastMCP("strata")
+        mcp_server._mcp_server.version = __version__
     client = StrataProxyClient(db_path=db_path, server_url=server_url)
 
     @mcp_server.tool()
@@ -388,13 +428,15 @@ def create_mcp_server(
         valid_from: str | None = None,
     ) -> dict[str, Any]:
         """Record a project fact with provenance and supersede any prior active fact for the same entity and slot."""
-        return client.remember(
-            entity=entity,
-            slot=slot,
-            text=text,
-            tool=tool,
-            source=source,
-            valid_from=valid_from,
+        return _execute_mcp_tool(
+            lambda: client.remember(
+                entity=entity,
+                slot=slot,
+                text=text,
+                tool=tool,
+                source=source,
+                valid_from=valid_from,
+            )
         )
 
     @mcp_server.tool()
@@ -407,13 +449,15 @@ def create_mcp_server(
         kind: str = "tool_call",
     ) -> dict[str, Any]:
         """Record multiple project facts ({entity, slot, text, ref?}) and linked decisions ({summary, fact_ids?/fact_refs?/fact_slots?}) in one atomic transaction."""
-        return client.remember_batch(
-            facts=[dict(item) for item in facts],
-            decisions=[dict(item) for item in decisions] if decisions is not None else None,
-            session=session,
-            tool=tool,
-            source=source,
-            kind=kind,
+        return _execute_mcp_tool(
+            lambda: client.remember_batch(
+                facts=[dict(item) for item in facts],
+                decisions=[dict(item) for item in decisions] if decisions is not None else None,
+                session=session,
+                tool=tool,
+                source=source,
+                kind=kind,
+            )
         )
 
     @mcp_server.tool()
@@ -423,7 +467,7 @@ def create_mcp_server(
         limit: int = 30,
     ) -> dict[str, Any]:
         """Load a concise project memory briefing (active facts, decisions, and any warnings) before starting work."""
-        return client.context(query=query, entity=entity, limit=limit)
+        return _execute_mcp_tool(lambda: client.context(query=query, entity=entity, limit=limit))
 
     @mcp_server.tool()
     def strata_recall(
@@ -432,7 +476,7 @@ def create_mcp_server(
         as_of: str | None = None,
     ) -> dict[str, Any]:
         """Recall active (or historical as_of) facts with source provenance and version history."""
-        return client.recall(query=query, entity=entity, as_of=as_of)
+        return _execute_mcp_tool(lambda: client.recall(query=query, entity=entity, as_of=as_of))
 
     @mcp_server.tool()
     def strata_record_decision(
@@ -440,17 +484,29 @@ def create_mcp_server(
         fact_ids: list[str],
     ) -> dict[str, Any]:
         """Record a concrete code or architecture decision linked to the facts it relied on."""
-        return client.record_decision(summary=summary, fact_ids=fact_ids)
+        return _execute_mcp_tool(
+            lambda: client.record_decision(summary=summary, fact_ids=fact_ids)
+        )
+
+    @mcp_server.tool()
+    def strata_conflicts(
+        entity: str | None = None,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """List open conflicts where an active memory replaced a fact from a different source, showing both sources so you can ask the user which to trust."""
+        return _execute_mcp_tool(lambda: client.conflicts(entity=entity, limit=limit))
 
     @mcp_server.tool()
     def strata_trace(node_id: str) -> dict[str, Any]:
-        """Trace a Decision, Fact, or Episode to its root Episode, supersedes chain, and full blast radius."""
-        return client.trace(node_id)
+        """Trace a Decision, Fact, or Episode to its root Episode, supersedes chain, and hop-by-hop blast radius."""
+        return _execute_mcp_tool(lambda: client.trace(node_id))
 
     @mcp_server.tool()
     def strata_quarantine(target_id: str, reason: str) -> dict[str, Any]:
-        """Quarantine a bad Episode (or a Fact's entire source Episode), flag dependent Decisions for review, and restore prior valid Facts."""
-        return client.quarantine(target_id=target_id, reason=reason, by="agent")
+        """Quarantine a bad Episode (or a Fact's entire source Episode), flag dependent Decisions for review, and restore prior valid Facts. Only call after user confirmation on source conflicts unless the user opted into auto-blocking."""
+        return _execute_mcp_tool(
+            lambda: client.quarantine(target_id=target_id, reason=reason, by="agent")
+        )
 
     return mcp_server
 

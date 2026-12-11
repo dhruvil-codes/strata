@@ -377,6 +377,19 @@ def create_app(
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    @app.get("/api/conflicts")
+    def get_conflicts(
+        request: Request,
+        entity: str | None = Query(default=None),
+        limit: int = Query(default=20, ge=1, le=200),
+    ) -> dict[str, Any]:
+        with store_lock:
+            active = _get_store_locked(request)
+            try:
+                return active.list_conflicts(entity=entity, limit=limit)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     @app.get("/api/trace/{node_id}")
     def get_trace(request: Request, node_id: str) -> dict[str, Any]:
         with store_lock:

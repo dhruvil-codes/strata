@@ -58,7 +58,7 @@ export function AgentModal({
 
         <DialogBody className="flex flex-col gap-4">
           <DialogDescription>
-            Connect Claude Code, Cursor, Windsurf, Gemini CLI, Codex, Antigravity, or Droid to this local memory file.
+            Connect Claude Code, Codex, Cursor, Factory Droid, Windsurf, Gemini CLI, or Antigravity to this local memory file.
           </DialogDescription>
 
           <Tabs defaultValue="install">

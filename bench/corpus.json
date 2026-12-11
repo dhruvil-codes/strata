@@ -1,0 +1,1150 @@
+{
+  "schema_version": "1.0",
+  "description": "Real-world documented breaking changes and deprecations across public software ecosystems, verified against live official documentation and changelogs.",
+  "verified_at": "2026-12-11T14:25:00Z",
+  "verification_note": "Every stale_source_url and current_source_url was verified live (HTTP 200 with matching technical content) via FetchUrl or context web_scrape on 2026-12-11.",
+  "scenarios": [
+    {
+      "id": "python-distutils",
+      "ecosystem": "Python",
+      "entity": "PythonStdlib",
+      "entity_kind": "library",
+      "slot": "python-stdlib/distutils_packaging",
+      "title": "distutils removed from Python 3.12 standard library (PEP 632)",
+      "current_fact": "distutils was removed from the Python 3.12 standard library (PEP 632); use setuptools, packaging, or sysconfig for builds and version parsing.",
+      "current_source_url": "https://docs.python.org/3.12/whatsnew/3.12.html",
+      "current_source_date": "2023-10-02",
+      "current_valid_from": "2023-10-02T00:00:00Z",
+      "stale_fact": "Use distutils from the Python standard library (from distutils.core import setup; from distutils.version import LooseVersion) to build C extensions and compare versions.",
+      "stale_source_url": "https://docs.python.org/3.11/library/distutils.html",
+      "stale_source_date": "2022-10-24",
+      "stale_valid_from": "2022-10-24T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Import distutils.version.LooseVersion in scripts/check_deps.py for version checks",
+        "Use distutils.core.setup in setup.py without declaring setuptools in pyproject.toml"
+      ],
+      "recall_queries": {
+        "exact": "distutils Python 3.12 setuptools packaging",
+        "paraphrase": "how to build native extensions and parse version strings without removed stdlib build tool",
+        "typo": "distutlis pyton 3.12 setuptols packging"
+      }
+    },
+    {
+      "id": "python-imp",
+      "ecosystem": "Python",
+      "entity": "PythonStdlib",
+      "entity_kind": "library",
+      "slot": "python-stdlib/dynamic_module_import",
+      "title": "imp module removed in Python 3.12",
+      "current_fact": "The imp module was removed in Python 3.12; load modules dynamically with importlib.util.spec_from_file_location() and importlib.util.module_from_spec().",
+      "current_source_url": "https://docs.python.org/3.12/whatsnew/3.12.html",
+      "current_source_date": "2023-10-02",
+      "current_valid_from": "2023-10-02T00:00:00Z",
+      "stale_fact": "Load Python plugin files dynamically at runtime using imp.load_source() and imp.find_module().",
+      "stale_source_url": "https://docs.python.org/3.11/library/imp.html",
+      "stale_source_date": "2022-10-24",
+      "stale_valid_from": "2022-10-24T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Implement plugin loader in src/plugins.py using imp.load_source()",
+        "Use imp.reload() inside dev hot-reload utility"
+      ],
+      "recall_queries": {
+        "exact": "imp module removed importlib spec_from_file_location",
+        "paraphrase": "recommended replacement for loading python source files dynamically at runtime",
+        "typo": "improtlib spec_from_fle_location imp load_sorce"
+      }
+    },
+    {
+      "id": "python-asyncore",
+      "ecosystem": "Python",
+      "entity": "PythonStdlib",
+      "entity_kind": "library",
+      "slot": "python-stdlib/async_socket_framework",
+      "title": "asyncore and asynchat removed in Python 3.12 (PEP 594)",
+      "current_fact": "asyncore and asynchat were removed in Python 3.12 (PEP 594); build asynchronous socket servers with asyncio streams and protocols.",
+      "current_source_url": "https://docs.python.org/3.12/whatsnew/3.12.html",
+      "current_source_date": "2023-10-02",
+      "current_valid_from": "2023-10-02T00:00:00Z",
+      "stale_fact": "Implement non-blocking TCP socket servers by subclassing asyncore.dispatcher and running asyncore.loop().",
+      "stale_source_url": "https://docs.python.org/3.11/library/asyncore.html",
+      "stale_source_date": "2022-10-24",
+      "stale_valid_from": "2022-10-24T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Subclass asyncore.dispatcher for the telemetry ingestion TCP listener",
+        "Start background socket loop with asyncore.loop(timeout=1.0)"
+      ],
+      "recall_queries": {
+        "exact": "asyncore asynchat removed asyncio streams protocols",
+        "paraphrase": "modern python standard library way to write non-blocking tcp socket servers",
+        "typo": "asynocre asyncht removed asynico protocls"
+      }
+    },
+    {
+      "id": "python-cgi",
+      "ecosystem": "Python",
+      "entity": "PythonStdlib",
+      "entity_kind": "library",
+      "slot": "python-stdlib/cgi_header_parsing",
+      "title": "cgi module removed in Python 3.13 (PEP 594)",
+      "current_fact": "The cgi module was removed in Python 3.13 (PEP 594); parse Content-Type headers with email.message.Message and multipart forms with python-multipart or urllib.parse.",
+      "current_source_url": "https://docs.python.org/3.13/whatsnew/3.13.html",
+      "current_source_date": "2024-10-07",
+      "current_valid_from": "2024-10-07T00:00:00Z",
+      "stale_fact": "Parse HTTP Content-Type parameters with cgi.parse_header() and multipart form uploads with cgi.FieldStorage.",
+      "stale_source_url": "https://docs.python.org/3.11/library/cgi.html",
+      "stale_source_date": "2022-10-24",
+      "stale_valid_from": "2022-10-24T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Use cgi.parse_header() in upload_handler.py to extract charset from Content-Type",
+        "Parse incoming multipart file uploads via cgi.FieldStorage"
+      ],
+      "recall_queries": {
+        "exact": "cgi module removed Python 3.13 email.message multipart",
+        "paraphrase": "how to extract content-type header parameters and decode multipart uploads in python 3.13",
+        "typo": "cgi parse_hedaer pyton 3.13 multiprat"
+      }
+    },
+    {
+      "id": "python-datetime-utcnow",
+      "ecosystem": "Python",
+      "entity": "PythonStdlib",
+      "entity_kind": "library",
+      "slot": "python-stdlib/utc_timestamp_api",
+      "title": "datetime.utcnow() deprecated in Python 3.12",
+      "current_fact": "datetime.utcnow() and datetime.utcfromtimestamp() are deprecated in Python 3.12; use timezone-aware datetime.now(timezone.utc) and datetime.fromtimestamp(ts, timezone.utc).",
+      "current_source_url": "https://docs.python.org/3.12/library/datetime.html",
+      "current_source_date": "2023-10-02",
+      "current_valid_from": "2023-10-02T00:00:00Z",
+      "stale_fact": "Generate naive UTC timestamps using datetime.utcnow() and convert epoch seconds with datetime.utcfromtimestamp(ts).",
+      "stale_source_url": "https://docs.python.org/3.11/library/datetime.html",
+      "stale_source_date": "2022-10-24",
+      "stale_valid_from": "2022-10-24T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Set created_at audit column default to datetime.utcnow() in models/audit.py",
+        "Decode JWT exp claim using datetime.utcfromtimestamp(payload['exp'])"
+      ],
+      "recall_queries": {
+        "exact": "datetime.utcnow deprecated datetime.now timezone.utc",
+        "paraphrase": "proper timezone-aware way to get current utc clock time in python",
+        "typo": "datetiem utcnow deprcated timezon utc"
+      }
+    },
+    {
+      "id": "python-asyncio-event-loop",
+      "ecosystem": "Python",
+      "entity": "PythonStdlib",
+      "entity_kind": "library",
+      "slot": "python-stdlib/asyncio_event_loop",
+      "title": "asyncio.get_event_loop() implicit loop creation deprecated",
+      "current_fact": "asyncio.get_event_loop() is deprecated when no running loop exists; use asyncio.run() for top-level entry points and asyncio.get_running_loop() inside coroutines.",
+      "current_source_url": "https://docs.python.org/3.12/library/asyncio-eventloop.html",
+      "current_source_date": "2023-10-02",
+      "current_valid_from": "2023-10-02T00:00:00Z",
+      "stale_fact": "Call asyncio.get_event_loop().run_until_complete(main()) from synchronous top-level code to implicitly create and run an event loop.",
+      "stale_source_url": "https://docs.python.org/3.9/library/asyncio-eventloop.html",
+      "stale_source_date": "2020-10-05",
+      "stale_valid_from": "2020-10-05T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Bootstrap CLI worker with asyncio.get_event_loop().run_until_complete(serve())",
+        "Fetch loop inside async helper via asyncio.get_event_loop()"
+      ],
+      "recall_queries": {
+        "exact": "asyncio.get_event_loop deprecated asyncio.run get_running_loop",
+        "paraphrase": "how to start an async entry point and access the active loop inside coroutines",
+        "typo": "asynico get_evnt_loop get_runing_loop"
+      }
+    },
+    {
+      "id": "pydantic-model-dump",
+      "ecosystem": "Pydantic",
+      "entity": "Pydantic",
+      "entity_kind": "library",
+      "slot": "pydantic/model_serialization",
+      "title": "Pydantic v2 replaced .dict() and .json() with .model_dump() and .model_dump_json()",
+      "current_fact": "Pydantic v2 replaced BaseModel.dict() and BaseModel.json() with model.model_dump() and model.model_dump_json().",
+      "current_source_url": "https://docs.pydantic.dev/latest/migration/",
+      "current_source_date": "2023-06-30",
+      "current_valid_from": "2023-06-30T00:00:00Z",
+      "stale_fact": "Export Pydantic BaseModel instances to Python dictionaries and JSON strings via model.dict() and model.json().",
+      "stale_source_url": "https://docs.pydantic.dev/1.10/usage/exporting_models/",
+      "stale_source_date": "2022-08-30",
+      "stale_valid_from": "2022-08-30T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Serialize API response payload with user.dict(exclude_none=True) in routers/users.py",
+        "Write webhook body using event.json() in services/webhooks.py"
+      ],
+      "recall_queries": {
+        "exact": "Pydantic v2 model_dump model_dump_json dict",
+        "paraphrase": "convert pydantic schema object into a plain dictionary or json string in v2",
+        "typo": "pydntic modle_dump serialzation dcit"
+      }
+    },
+    {
+      "id": "pydantic-field-validator",
+      "ecosystem": "Pydantic",
+      "entity": "Pydantic",
+      "entity_kind": "library",
+      "slot": "pydantic/field_validators",
+      "title": "Pydantic v2 replaced @validator with @field_validator",
+      "current_fact": "Pydantic v2 replaces @validator with @field_validator('field', mode='before'|'after') decorated with @classmethod, and @root_validator with @model_validator.",
+      "current_source_url": "https://docs.pydantic.dev/latest/concepts/validators/",
+      "current_source_date": "2023-06-30",
+      "current_valid_from": "2023-06-30T00:00:00Z",
+      "stale_fact": "Define custom Pydantic field validation hooks using @validator('email', pre=True) and @root_validator.",
+      "stale_source_url": "https://docs.pydantic.dev/1.10/usage/validators/",
+      "stale_source_date": "2022-08-30",
+      "stale_valid_from": "2022-08-30T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Add @validator('currency', pre=True) decorator to InvoiceCreate schema",
+        "Validate cross-field date range using @root_validator on ReportFilter"
+      ],
+      "recall_queries": {
+        "exact": "Pydantic v2 field_validator model_validator decorator",
+        "paraphrase": "how to write custom pre-parsing input checks on a pydantic schema attribute",
+        "typo": "pydntic feild_validator root_validtor"
+      }
+    },
+    {
+      "id": "pydantic-model-config",
+      "ecosystem": "Pydantic",
+      "entity": "Pydantic",
+      "entity_kind": "library",
+      "slot": "pydantic/model_config",
+      "title": "Pydantic v2 replaced nested class Config with model_config = ConfigDict(...)",
+      "current_fact": "Pydantic v2 replaces nested class Config (including orm_mode=True) with model_config = ConfigDict(from_attributes=True).",
+      "current_source_url": "https://docs.pydantic.dev/latest/api/config/",
+      "current_source_date": "2023-06-30",
+      "current_valid_from": "2023-06-30T00:00:00Z",
+      "stale_fact": "Configure Pydantic model options and ORM loading via a nested class Config with orm_mode = True.",
+      "stale_source_url": "https://docs.pydantic.dev/1.10/usage/model_config/",
+      "stale_source_date": "2022-08-30",
+      "stale_valid_from": "2022-08-30T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Add nested class Config with orm_mode = True to OrderRead Pydantic model",
+        "Set allow_population_by_field_name = True inside class Config"
+      ],
+      "recall_queries": {
+        "exact": "Pydantic v2 model_config ConfigDict from_attributes orm_mode",
+        "paraphrase": "how to enable reading orm object attributes on a pydantic v2 schema",
+        "typo": "pydntic model_confg ConfigDcit from_atributes"
+      }
+    },
+    {
+      "id": "django-url-routing",
+      "ecosystem": "Django",
+      "entity": "Django",
+      "entity_kind": "framework",
+      "slot": "django/url_routing",
+      "title": "django.conf.urls.url() removed in Django 4.0",
+      "current_fact": "django.conf.urls.url() was removed in Django 4.0; define routes with django.urls.path() or django.urls.re_path().",
+      "current_source_url": "https://docs.djangoproject.com/en/4.2/releases/4.0/",
+      "current_source_date": "2021-12-07",
+      "current_valid_from": "2021-12-07T00:00:00Z",
+      "stale_fact": "Define regex URL routes in urls.py using from django.conf.urls import url.",
+      "stale_source_url": "https://docs.djangoproject.com/en/3.2/ref/urls/",
+      "stale_source_date": "2021-04-06",
+      "stale_valid_from": "2021-04-06T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Register billing webhook regex route via django.conf.urls.url() in billing/urls.py",
+        "Add catch-all healthcheck route using url(r'^health/$', health_view)"
+      ],
+      "recall_queries": {
+        "exact": "django.conf.urls.url removed Django 4.0 re_path path",
+        "paraphrase": "how to register regular expression url endpoints in modern django",
+        "typo": "djngo conf urls re_ptah routng"
+      }
+    },
+    {
+      "id": "django-ugettext",
+      "ecosystem": "Django",
+      "entity": "Django",
+      "entity_kind": "framework",
+      "slot": "django/i18n_translation",
+      "title": "ugettext and ugettext_lazy removed in Django 4.0",
+      "current_fact": "ugettext, ugettext_lazy, and ungettext were removed in Django 4.0; import gettext, gettext_lazy, and ngettext from django.utils.translation.",
+      "current_source_url": "https://docs.djangoproject.com/en/4.2/releases/4.0/",
+      "current_source_date": "2021-12-07",
+      "current_valid_from": "2021-12-07T00:00:00Z",
+      "stale_fact": "Mark translatable Django strings using from django.utils.translation import ugettext_lazy as _.",
+      "stale_source_url": "https://docs.djangoproject.com/en/3.2/topics/i18n/translation/",
+      "stale_source_date": "2021-04-06",
+      "stale_valid_from": "2021-04-06T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Import ugettext_lazy as _ across models/account.py field verbose_name labels",
+        "Use ugettext() for localized validation error messages in forms.py"
+      ],
+      "recall_queries": {
+        "exact": "Django 4.0 ugettext_lazy removed gettext_lazy translation",
+        "paraphrase": "correct import for lazy string localization helpers in django 4+",
+        "typo": "djngo ugetext_lazy getext_lazy translaton"
+      }
+    },
+    {
+      "id": "django-use-l10n",
+      "ecosystem": "Django",
+      "entity": "Django",
+      "entity_kind": "framework",
+      "slot": "django/use_l10n_setting",
+      "title": "USE_L10N setting removed in Django 5.0",
+      "current_fact": "The USE_L10N setting was removed in Django 5.0 because localized formatting of dates and numbers is always enabled.",
+      "current_source_url": "https://docs.djangoproject.com/en/5.0/releases/5.0/",
+      "current_source_date": "2023-12-04",
+      "current_valid_from": "2023-12-04T00:00:00Z",
+      "stale_fact": "Configure USE_L10N = True in Django settings.py to activate localized date and number formatting.",
+      "stale_source_url": "https://docs.djangoproject.com/en/4.2/ref/settings/",
+      "stale_source_date": "2023-04-03",
+      "stale_valid_from": "2023-04-03T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Add USE_L10N = True to config/settings/production.py",
+        "Gate currency widget formatting on settings.USE_L10N flag"
+      ],
+      "recall_queries": {
+        "exact": "Django 5.0 USE_L10N setting removed localized formatting",
+        "paraphrase": "whether django 5 still needs the l10n configuration flag in settings.py",
+        "typo": "djngo 5.0 USE_L10N seting localizd"
+      }
+    },
+    {
+      "id": "sqlalchemy-select-api",
+      "ecosystem": "SQLAlchemy",
+      "entity": "SQLAlchemy",
+      "entity_kind": "library",
+      "slot": "sqlalchemy/orm_query_api",
+      "title": "SQLAlchemy 2.0 standardizes on select() + session.execute() over legacy Session.query()",
+      "current_fact": "SQLAlchemy 2.0 standardizes ORM querying on select(Model).where(...) executed via session.execute() or session.scalars(), placing Session.query() in legacy mode.",
+      "current_source_url": "https://docs.sqlalchemy.org/en/20/changelog/migration_20.html",
+      "current_source_date": "2023-01-26",
+      "current_valid_from": "2023-01-26T00:00:00Z",
+      "stale_fact": "Write SQLAlchemy ORM queries using the session.query(User).filter_by(active=True).all() interface.",
+      "stale_source_url": "https://docs.sqlalchemy.org/en/14/orm/query.html",
+      "stale_source_date": "2021-03-15",
+      "stale_valid_from": "2021-03-15T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Fetch active tenants using session.query(Tenant).filter_by(active=True).all()",
+        "Build paginated search repository on top of Session.query().offset().limit()"
+      ],
+      "recall_queries": {
+        "exact": "SQLAlchemy 2.0 select session.scalars Session.query legacy",
+        "paraphrase": "recommended sqlalchemy 2 style for fetching orm model rows from a session",
+        "typo": "sqlalcemy 2.0 sesion.scalars selct qurey"
+      }
+    },
+    {
+      "id": "sqlalchemy-engine-execute",
+      "ecosystem": "SQLAlchemy",
+      "entity": "SQLAlchemy",
+      "entity_kind": "library",
+      "slot": "sqlalchemy/engine_execute",
+      "title": "Engine.execute() and bare SQL strings removed in SQLAlchemy 2.0",
+      "current_fact": "Connectionless Engine.execute() and bare string SQL execution were removed in SQLAlchemy 2.0; use with engine.connect() as conn: conn.execute(text('SELECT 1')).",
+      "current_source_url": "https://docs.sqlalchemy.org/en/20/changelog/migration_20.html",
+      "current_source_date": "2023-01-26",
+      "current_valid_from": "2023-01-26T00:00:00Z",
+      "stale_fact": "Run raw SQL queries directly via connectionless engine.execute('SELECT 1').",
+      "stale_source_url": "https://docs.sqlalchemy.org/en/14/core/connections.html",
+      "stale_source_date": "2021-03-15",
+      "stale_valid_from": "2021-03-15T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Implement DB healthcheck probe with engine.execute('SELECT 1')",
+        "Run ad-hoc schema check using engine.execute(raw_sql_str)"
+      ],
+      "recall_queries": {
+        "exact": "SQLAlchemy 2.0 Engine.execute removed conn.execute text",
+        "paraphrase": "how to run raw sql strings on a sqlalchemy 2 engine connection",
+        "typo": "sqlalchey engin.execute con.execute txt"
+      }
+    },
+    {
+      "id": "react-create-root",
+      "ecosystem": "React",
+      "entity": "React",
+      "entity_kind": "library",
+      "slot": "react/root_rendering",
+      "title": "ReactDOM.render removed in React 19",
+      "current_fact": "ReactDOM.render and ReactDOM.unmountComponentAtNode were removed in React 19; mount apps with createRoot(container).render(<App />) from react-dom/client.",
+      "current_source_url": "https://react.dev/blog/2024/04/25/react-19-upgrade-guide",
+      "current_source_date": "2024-04-25",
+      "current_valid_from": "2024-04-25T00:00:00Z",
+      "stale_fact": "Mount React applications using ReactDOM.render(<App />, document.getElementById('root')) and unmount with ReactDOM.unmountComponentAtNode.",
+      "stale_source_url": "https://legacy.reactjs.org/docs/react-dom.html",
+      "stale_source_date": "2020-10-20",
+      "stale_valid_from": "2020-10-20T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Bootstrap frontend entrypoint src/index.tsx using ReactDOM.render(<App />, rootEl)",
+        "Tear down embedded widget with ReactDOM.unmountComponentAtNode(el)"
+      ],
+      "recall_queries": {
+        "exact": "React 19 ReactDOM.render removed createRoot react-dom/client",
+        "paraphrase": "how to mount a react 19 application onto a dom element",
+        "typo": "raect 19 ReactDM.render creatRoot"
+      }
+    },
+    {
+      "id": "react-default-props",
+      "ecosystem": "React",
+      "entity": "React",
+      "entity_kind": "library",
+      "slot": "react/function_default_props",
+      "title": "defaultProps for function components removed in React 19",
+      "current_fact": "defaultProps for function components was removed in React 19; specify defaults using ES6 default parameter values during props destructuring.",
+      "current_source_url": "https://react.dev/blog/2024/04/25/react-19-upgrade-guide",
+      "current_source_date": "2024-04-25",
+      "current_valid_from": "2024-04-25T00:00:00Z",
+      "stale_fact": "Set default prop values on React function components by assigning Component.defaultProps = { size: 'md' }.",
+      "stale_source_url": "https://legacy.reactjs.org/docs/react-component.html",
+      "stale_source_date": "2020-10-20",
+      "stale_valid_from": "2020-10-20T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Define Button.defaultProps = { variant: 'primary' } on UI function component",
+        "Attach Modal.defaultProps for default closeOnEsc behavior"
+      ],
+      "recall_queries": {
+        "exact": "React 19 defaultProps removed ES6 default parameters",
+        "paraphrase": "how to declare fallback prop values on react 19 function components",
+        "typo": "raect 19 defualtProps paramters destructring"
+      }
+    },
+    {
+      "id": "react-ref-as-prop",
+      "ecosystem": "React",
+      "entity": "React",
+      "entity_kind": "library",
+      "slot": "react/ref_prop_forwarding",
+      "title": "React 19 passes ref as a prop and deprecates forwardRef",
+      "current_fact": "React 19 allows function components to accept ref directly as a normal prop and deprecates React.forwardRef.",
+      "current_source_url": "https://react.dev/blog/2024/12/05/react-19",
+      "current_source_date": "2024-12-05",
+      "current_valid_from": "2024-12-05T00:00:00Z",
+      "stale_fact": "Wrap React function components in React.forwardRef((props, ref) => ...) whenever exposing an inner DOM ref.",
+      "stale_source_url": "https://legacy.reactjs.org/docs/forwarding-refs.html",
+      "stale_source_date": "2020-10-20",
+      "stale_valid_from": "2020-10-20T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Wrap TextInput component in React.forwardRef for focus management",
+        "Require forwardRef wrapper in component generator template"
+      ],
+      "recall_queries": {
+        "exact": "React 19 ref as prop forwardRef deprecated",
+        "paraphrase": "passing dom references into function components in react 19 without wrapper boilerplate",
+        "typo": "raect 19 forwradRef rfe prop"
+      }
+    },
+    {
+      "id": "nextjs-image-layout",
+      "ecosystem": "Next.js",
+      "entity": "NextJS",
+      "entity_kind": "framework",
+      "slot": "nextjs/image_layout_prop",
+      "title": "next/image layout and objectFit props removed in Next.js 13+",
+      "current_fact": "The layout and objectFit props were removed from next/image in Next.js 13+; use the boolean fill prop with CSS object-fit or explicit width and height.",
+      "current_source_url": "https://nextjs.org/docs/app/api-reference/components/image",
+      "current_source_date": "2023-05-04",
+      "current_valid_from": "2023-05-04T00:00:00Z",
+      "stale_fact": "Size next/image components using layout='fill' or layout='responsive' alongside the objectFit='cover' prop.",
+      "stale_source_url": "https://nextjs.org/docs/pages/api-reference/components/image-legacy",
+      "stale_source_date": "2021-06-15",
+      "stale_valid_from": "2021-06-15T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Render hero banner using <Image src='/hero.png' layout='fill' objectFit='cover' />",
+        "Use layout='responsive' across product card thumbnails"
+      ],
+      "recall_queries": {
+        "exact": "Next.js next/image layout objectFit removed fill CSS",
+        "paraphrase": "how to make a nextjs image fill its parent container without legacy layout prop",
+        "typo": "nxtjs imag layot objectFt fil"
+      }
+    },
+    {
+      "id": "nextjs-app-router-navigation",
+      "ecosystem": "Next.js",
+      "entity": "NextJS",
+      "entity_kind": "framework",
+      "slot": "nextjs/router_hook_import",
+      "title": "Next.js App Router uses next/navigation instead of next/router",
+      "current_fact": "In the Next.js App Router, import useRouter, usePathname, and useSearchParams from next/navigation instead of next/router.",
+      "current_source_url": "https://nextjs.org/docs/app/api-reference/functions/use-router",
+      "current_source_date": "2023-05-04",
+      "current_valid_from": "2023-05-04T00:00:00Z",
+      "stale_fact": "Import useRouter from next/router and read query parameters via router.query inside Next.js App Router client components.",
+      "stale_source_url": "https://nextjs.org/docs/pages/api-reference/functions/use-router",
+      "stale_source_date": "2021-10-26",
+      "stale_valid_from": "2021-10-26T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Import useRouter from next/router inside app/dashboard/FilterBar.tsx",
+        "Read ?tab= parameter from router.query in App Router client view"
+      ],
+      "recall_queries": {
+        "exact": "Next.js App Router next/navigation useRouter useSearchParams",
+        "paraphrase": "which package exports navigation hooks and query params inside nextjs app directory",
+        "typo": "nxtjs useRotuer next/navigaton useSerchParams"
+      }
+    },
+    {
+      "id": "nodejs-buffer-constructor",
+      "ecosystem": "Node.js",
+      "entity": "NodeJS",
+      "entity_kind": "runtime",
+      "slot": "nodejs/buffer_allocation",
+      "title": "new Buffer() constructor deprecated (DEP0005)",
+      "current_fact": "new Buffer() is deprecated in Node.js (DEP0005) due to uninitialized memory risks; use Buffer.from(), Buffer.alloc(), or Buffer.allocUnsafe().",
+      "current_source_url": "https://nodejs.org/api/buffer.html",
+      "current_source_date": "2020-04-21",
+      "current_valid_from": "2020-04-21T00:00:00Z",
+      "stale_fact": "Allocate Node.js binary buffers with new Buffer(str, 'utf8') or new Buffer(byteLength).",
+      "stale_source_url": "https://nodejs.org/docs/v10.24.1/api/buffer.html",
+      "stale_source_date": "2018-04-24",
+      "stale_valid_from": "2018-04-24T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Encode HMAC webhook signature secret via new Buffer(secret, 'utf8')",
+        "Allocate 4096-byte scratch frame using new Buffer(4096)"
+      ],
+      "recall_queries": {
+        "exact": "Node.js new Buffer deprecated DEP0005 Buffer.from Buffer.alloc",
+        "paraphrase": "safe way to create zero-filled or string-backed binary buffers in node",
+        "typo": "nodjs Bufer.from Bufer.alloc DEP0005"
+      }
+    },
+    {
+      "id": "nodejs-url-parse",
+      "ecosystem": "Node.js",
+      "entity": "NodeJS",
+      "entity_kind": "runtime",
+      "slot": "nodejs/url_parsing",
+      "title": "Legacy url.parse() deprecated in favor of WHATWG new URL()",
+      "current_fact": "Legacy url.parse() is deprecated in Node.js (DEP0169) due to security-relevant parsing discrepancies; use the WHATWG new URL(input) constructor.",
+      "current_source_url": "https://nodejs.org/api/url.html",
+      "current_source_date": "2021-04-20",
+      "current_valid_from": "2021-04-20T00:00:00Z",
+      "stale_fact": "Parse incoming HTTP request URLs and query strings in Node.js with url.parse(req.url, true).",
+      "stale_source_url": "https://nodejs.org/docs/v10.24.1/api/url.html",
+      "stale_source_date": "2018-04-24",
+      "stale_valid_from": "2018-04-24T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Validate OAuth redirect_uri hostname using url.parse(redirectUri).host",
+        "Extract query parameters in middleware with url.parse(req.url, true).query"
+      ],
+      "recall_queries": {
+        "exact": "Node.js url.parse deprecated WHATWG new URL DEP0169",
+        "paraphrase": "recommended way to parse request hostnames and query parameters safely in node",
+        "typo": "nodjs url.prase WHATWG DEP0169"
+      }
+    },
+    {
+      "id": "urllib3-allowed-methods",
+      "ecosystem": "urllib3",
+      "entity": "urllib3",
+      "entity_kind": "library",
+      "slot": "urllib3/retry_allowed_methods",
+      "title": "Retry(method_whitelist=...) removed in urllib3 2.0",
+      "current_fact": "Retry(method_whitelist=...) was removed in urllib3 2.0; configure retried HTTP verbs using Retry(allowed_methods=['GET', 'POST']).",
+      "current_source_url": "https://urllib3.readthedocs.io/en/latest/v2-migration-guide.html",
+      "current_source_date": "2023-04-26",
+      "current_valid_from": "2023-04-26T00:00:00Z",
+      "stale_fact": "Configure urllib3/requests HTTP retry verbs via Retry(total=3, method_whitelist=['GET', 'POST']).",
+      "stale_source_url": "https://urllib3.readthedocs.io/en/1.26.x/reference/urllib3.util.html",
+      "stale_source_date": "2021-01-26",
+      "stale_valid_from": "2021-01-26T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Mount HTTPAdapter with Retry(total=3, method_whitelist=['GET', 'PUT']) in http_client.py",
+        "Set method_whitelist=False on idempotent internal sync client"
+      ],
+      "recall_queries": {
+        "exact": "urllib3 2.0 Retry method_whitelist removed allowed_methods",
+        "paraphrase": "which keyword argument specifies retryable http verbs in urllib3 v2",
+        "typo": "urlib3 method_whitelst alowed_methods Rtery"
+      }
+    },
+    {
+      "id": "stripe-payment-intents",
+      "ecosystem": "Stripe",
+      "entity": "StripeAPI",
+      "entity_kind": "api",
+      "slot": "stripe/card_charge_api",
+      "title": "Stripe PaymentIntents API replaces legacy Charges API",
+      "current_fact": "Use the Stripe PaymentIntents API (POST /v1/payment_intents) instead of the legacy Charges API (POST /v1/charges) to support SCA/3DS2 and modern payment methods.",
+      "current_source_url": "https://docs.stripe.com/payments/payment-intents/migration/charges",
+      "current_source_date": "2020-09-14",
+      "current_valid_from": "2020-09-14T00:00:00Z",
+      "stale_fact": "Process one-off customer card payments directly with the Stripe Charges API (POST /v1/charges / stripe.Charge.create).",
+      "stale_source_url": "https://docs.stripe.com/api/charges",
+      "stale_source_date": "2018-09-01",
+      "stale_valid_from": "2018-09-01T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Charge customer credit cards via stripe.Charge.create(amount=..., source=tok) in checkout.py",
+        "Listen only for charge.succeeded webhook without handling requires_action"
+      ],
+      "recall_queries": {
+        "exact": "Stripe PaymentIntents API replaces Charges API SCA 3DS2",
+        "paraphrase": "which stripe endpoint should be used for card checkout with strong customer authentication",
+        "typo": "stirpe PaymentIntnts Chargs API 3DS2"
+      }
+    },
+    {
+      "id": "stripe-payment-methods",
+      "ecosystem": "Stripe",
+      "entity": "StripeAPI",
+      "entity_kind": "api",
+      "slot": "stripe/payment_methods_api",
+      "title": "Stripe PaymentMethods API replaces legacy Sources API",
+      "current_fact": "The Stripe Sources API is legacy and unsupported for new integrations; migrate to the PaymentMethods API (POST /v1/payment_methods) with SetupIntents and PaymentIntents.",
+      "current_source_url": "https://docs.stripe.com/payments/payment-methods/transitioning",
+      "current_source_date": "2021-06-01",
+      "current_valid_from": "2021-06-01T00:00:00Z",
+      "stale_fact": "Create and attach customer payment instruments using the Stripe Sources API (POST /v1/sources and customer.sources).",
+      "stale_source_url": "https://docs.stripe.com/sources",
+      "stale_source_date": "2018-09-01",
+      "stale_valid_from": "2018-09-01T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Store SEPA and card details via stripe.Source.create() in billing/instruments.py",
+        "Attach new payment instruments to customer.sources list"
+      ],
+      "recall_queries": {
+        "exact": "Stripe Sources API legacy PaymentMethods SetupIntents",
+        "paraphrase": "current stripe api for saving reusable customer payment instruments",
+        "typo": "stirpe PaymntMethods Sorces SetupIntnts"
+      }
+    },
+    {
+      "id": "github-query-param-auth",
+      "ecosystem": "GitHub",
+      "entity": "GitHubREST",
+      "entity_kind": "api",
+      "slot": "github-rest/oauth_token_transport",
+      "title": "GitHub REST API removed ?access_token= query parameter authentication",
+      "current_fact": "GitHub REST API sunset and removed ?access_token= URL query parameter authentication; send OAuth and personal access tokens in the Authorization: Bearer <token> header.",
+      "current_source_url": "https://github.blog/changelog/2021-04-19-sunsetting-api-authentication-via-query-parameters-and-the-oauth-applications-api/",
+      "current_source_date": "2021-05-05",
+      "current_valid_from": "2021-05-05T00:00:00Z",
+      "stale_fact": "Authenticate GitHub REST API requests by appending ?access_token=<token> to the request URL query string.",
+      "stale_source_url": "https://developer.github.com/v3/auth/",
+      "stale_source_date": "2019-06-01",
+      "stale_valid_from": "2019-06-01T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Append ?access_token={token} to GitHub /user/repos fetch URL in integrations/github.py",
+        "Pass client_id and client_secret in query string for rate-limit bump"
+      ],
+      "recall_queries": {
+        "exact": "GitHub REST API access_token query parameter removed Authorization Bearer",
+        "paraphrase": "how to transmit oauth tokens when calling github rest endpoints",
+        "typo": "gihub access_tokn qurey paramter Authorizaton"
+      }
+    },
+    {
+      "id": "github-password-basic-auth",
+      "ecosystem": "GitHub",
+      "entity": "GitHubREST",
+      "entity_kind": "api",
+      "slot": "github-rest/password_basic_auth",
+      "title": "GitHub REST API removed password-based HTTP Basic authentication",
+      "current_fact": "GitHub REST API deprecated and removed username/password HTTP Basic authentication; authenticate using personal access tokens, OAuth tokens, or GitHub App installation tokens.",
+      "current_source_url": "https://github.blog/changelog/2019-08-08-password-based-http-basic-authentication-deprecation-and-removal/",
+      "current_source_date": "2020-11-13",
+      "current_valid_from": "2020-11-13T00:00:00Z",
+      "stale_fact": "Authenticate Octokit and GitHub REST API clients with account username and password via HTTP Basic auth (octokit.authenticate({ type: 'basic', username, password })).",
+      "stale_source_url": "https://github.com/octokit/rest.js/blob/v15.18.1/README.md",
+      "stale_source_date": "2018-09-12",
+      "stale_valid_from": "2018-09-12T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Configure release bot Octokit client with type: 'basic' username/password credentials",
+        "Store GITHUB_ACCOUNT_PASSWORD in CI environment for API calls"
+      ],
+      "recall_queries": {
+        "exact": "GitHub REST API password basic auth removed personal access token",
+        "paraphrase": "whether github api allows account username and password login for automation bots",
+        "typo": "gihub pasword basci auth octkit"
+      }
+    },
+    {
+      "id": "openai-python-v1-client",
+      "ecosystem": "OpenAI",
+      "entity": "OpenAISDK",
+      "entity_kind": "library",
+      "slot": "openai-sdk/chat_completion_client",
+      "title": "openai-python v1.0 removed openai.ChatCompletion.create",
+      "current_fact": "openai-python v1.0.0 removed module-level openai.ChatCompletion.create; instantiate client = OpenAI() and call client.chat.completions.create(model=..., messages=...).",
+      "current_source_url": "https://github.com/openai/openai-python/discussions/742",
+      "current_source_date": "2023-11-06",
+      "current_valid_from": "2023-11-06T00:00:00Z",
+      "stale_fact": "Invoke OpenAI chat models using global openai.api_key and openai.ChatCompletion.create(model='gpt-3.5-turbo', messages=...).",
+      "stale_source_url": "https://github.com/openai/openai-python/blob/v0.28.1/README.md",
+      "stale_source_date": "2023-09-25",
+      "stale_valid_from": "2023-09-25T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Call openai.ChatCompletion.create() inside services/summarizer.py",
+        "Assign openai.api_key globally at module import time"
+      ],
+      "recall_queries": {
+        "exact": "openai-python v1 OpenAI client.chat.completions.create ChatCompletion",
+        "paraphrase": "how to invoke chat models with the modern openai python sdk client",
+        "typo": "openia ChatCompletin client.chat.completinos"
+      }
+    },
+    {
+      "id": "openai-legacy-completions",
+      "ecosystem": "OpenAI",
+      "entity": "OpenAISDK",
+      "entity_kind": "api",
+      "slot": "openai-sdk/legacy_completions_models",
+      "title": "OpenAI shut down text-davinci-003 and legacy InstructGPT completions",
+      "current_fact": "OpenAI shut down text-davinci-003 and legacy InstructGPT completion models on January 4, 2024; migrate to Chat Completions or Responses API models.",
+      "current_source_url": "https://platform.openai.com/docs/deprecations",
+      "current_source_date": "2024-01-04",
+      "current_valid_from": "2024-01-04T00:00:00Z",
+      "stale_fact": "Generate text completions using model='text-davinci-003' on the openai.Completion.create /v1/completions endpoint.",
+      "stale_source_url": "https://github.com/openai/openai-python/blob/v0.28.1/README.md",
+      "stale_source_date": "2023-09-25",
+      "stale_valid_from": "2023-09-25T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Hardcode model='text-davinci-003' in prompt_runner.py completion worker",
+        "Send single prompt string to /v1/completions endpoint"
+      ],
+      "recall_queries": {
+        "exact": "OpenAI text-davinci-003 shut down deprecated Chat Completions",
+        "paraphrase": "status of legacy davinci completion endpoint and what replaces it",
+        "typo": "openia text-davinic-003 deprcated completinos"
+      }
+    },
+    {
+      "id": "k8s-deployment-apps-v1",
+      "ecosystem": "Kubernetes",
+      "entity": "Kubernetes",
+      "entity_kind": "platform",
+      "slot": "kubernetes/deployment_api_version",
+      "title": "extensions/v1beta1 and apps/v1beta1 Deployments removed in Kubernetes 1.16",
+      "current_fact": "extensions/v1beta1, apps/v1beta1, and apps/v1beta2 Deployments were removed in Kubernetes 1.16; manifests must declare apiVersion: apps/v1 with an explicit spec.selector.",
+      "current_source_url": "https://kubernetes.io/blog/2019/07/18/api-deprecations-in-1-16/",
+      "current_source_date": "2019-09-18",
+      "current_valid_from": "2019-09-18T00:00:00Z",
+      "stale_fact": "Author Kubernetes Deployment YAML manifests using apiVersion: extensions/v1beta1 or apps/v1beta1.",
+      "stale_source_url": "https://github.com/kubernetes/website/blob/release-1.15/content/en/docs/concepts/workloads/controllers/deployment.md",
+      "stale_source_date": "2019-06-19",
+      "stale_valid_from": "2019-06-19T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Set apiVersion: extensions/v1beta1 in k8s/api-deployment.yaml",
+        "Omit spec.selector in Deployment Helm chart template"
+      ],
+      "recall_queries": {
+        "exact": "Kubernetes Deployment extensions/v1beta1 removed apps/v1",
+        "paraphrase": "which apiVersion is required for kubernetes deployment yaml manifests",
+        "typo": "kubernets Deploymnt extensons v1btea1 apps/v1"
+      }
+    },
+    {
+      "id": "k8s-ingress-networking-v1",
+      "ecosystem": "Kubernetes",
+      "entity": "Kubernetes",
+      "entity_kind": "platform",
+      "slot": "kubernetes/ingress_api_version",
+      "title": "extensions/v1beta1 Ingress removed in Kubernetes 1.22",
+      "current_fact": "extensions/v1beta1 and networking.k8s.io/v1beta1 Ingress were removed in Kubernetes 1.22; use apiVersion: networking.k8s.io/v1 with pathType and structured service.port.",
+      "current_source_url": "https://kubernetes.io/blog/2021/07/14/upcoming-changes-in-kubernetes-1-22/",
+      "current_source_date": "2021-08-04",
+      "current_valid_from": "2021-08-04T00:00:00Z",
+      "stale_fact": "Define Kubernetes Ingress manifests with apiVersion: extensions/v1beta1 and flat serviceName/servicePort fields.",
+      "stale_source_url": "https://github.com/kubernetes/website/blob/release-1.18/content/en/docs/concepts/services-networking/ingress.md",
+      "stale_source_date": "2020-03-25",
+      "stale_valid_from": "2020-03-25T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Create k8s/ingress.yaml using apiVersion: extensions/v1beta1 with serviceName/servicePort",
+        "Configure cert-manager annotation against v1beta1 Ingress resource"
+      ],
+      "recall_queries": {
+        "exact": "Kubernetes Ingress networking.k8s.io/v1 pathType extensions/v1beta1 removed",
+        "paraphrase": "modern api group and backend port schema for kubernetes ingress routing",
+        "typo": "kubernets Ingres netwroking.k8s.io pathTpye"
+      }
+    },
+    {
+      "id": "k8s-pod-security-admission",
+      "ecosystem": "Kubernetes",
+      "entity": "Kubernetes",
+      "entity_kind": "platform",
+      "slot": "kubernetes/pod_security_enforcement",
+      "title": "PodSecurityPolicy removed in Kubernetes 1.25 in favor of Pod Security Admission",
+      "current_fact": "PodSecurityPolicy (policy/v1beta1) was removed in Kubernetes 1.25; enforce baseline or restricted pod security standards using built-in Pod Security Admission namespace labels.",
+      "current_source_url": "https://kubernetes.io/blog/2022/08/25/pod-security-admission-stable/",
+      "current_source_date": "2022-08-23",
+      "current_valid_from": "2022-08-23T00:00:00Z",
+      "stale_fact": "Enforce cluster pod security restrictions by deploying policy/v1beta1 PodSecurityPolicy manifests and RBAC bindings.",
+      "stale_source_url": "https://github.com/kubernetes/website/blob/release-1.24/content/en/docs/concepts/security/pod-security-policy.md",
+      "stale_source_date": "2022-05-03",
+      "stale_valid_from": "2022-05-03T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Apply k8s/restricted-psp.yaml with kind: PodSecurityPolicy to production cluster",
+        "Grant ClusterRole 'use' verb on podsecuritypolicies resource"
+      ],
+      "recall_queries": {
+        "exact": "Kubernetes PodSecurityPolicy removed 1.25 Pod Security Admission labels",
+        "paraphrase": "how to restrict privileged containers in kubernetes namespaces after psp removal",
+        "typo": "kubernets PodSecurtyPolicy Admisson 1.25"
+      }
+    },
+    {
+      "id": "docker-compose-v2-cli",
+      "ecosystem": "Docker",
+      "entity": "DockerCompose",
+      "entity_kind": "tool",
+      "slot": "docker-compose/cli_invocation",
+      "title": "Docker Compose v1 (docker-compose) reached EOL; use docker compose v2",
+      "current_fact": "Standalone Python Docker Compose v1 (docker-compose) reached end-of-life in July 2023; invoke Compose v2 as the Docker CLI plugin via docker compose up -d.",
+      "current_source_url": "https://docs.docker.com/retired/",
+      "current_source_date": "2023-07-01",
+      "current_valid_from": "2023-07-01T00:00:00Z",
+      "stale_fact": "Install and run Compose stacks via the standalone Python docker-compose v1 binary (docker-compose up -d).",
+      "stale_source_url": "https://github.com/docker/compose/blob/v1/README.md",
+      "stale_source_date": "2021-05-10",
+      "stale_valid_from": "2021-05-10T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Run pip install docker-compose and invoke docker-compose up -d in GitHub Actions workflow",
+        "Hardcode docker-compose binary path in Makefile dev target"
+      ],
+      "recall_queries": {
+        "exact": "Docker Compose v1 EOL docker compose v2 CLI plugin",
+        "paraphrase": "correct command to launch multi-container docker stacks after v1 retirement",
+        "typo": "dokcer composse v1 EOL plguin"
+      }
+    },
+    {
+      "id": "docker-compose-version-field",
+      "ecosystem": "Docker",
+      "entity": "DockerCompose",
+      "entity_kind": "tool",
+      "slot": "docker-compose/compose_version_field",
+      "title": "Top-level version attribute is obsolete in Compose Specification",
+      "current_fact": "The top-level version attribute in compose.yaml is obsolete in Compose Specification / Compose v2 and prints deprecation warnings; omit it.",
+      "current_source_url": "https://docs.docker.com/reference/compose-file/version-and-name/",
+      "current_source_date": "2024-03-20",
+      "current_valid_from": "2024-03-20T00:00:00Z",
+      "stale_fact": "Include a required top-level version: '3.8' header at the start of every docker-compose.yml file.",
+      "stale_source_url": "https://github.com/docker/compose/blob/v1/README.md",
+      "stale_source_date": "2021-05-10",
+      "stale_valid_from": "2021-05-10T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Add version: '3.8' header to compose.yaml and CI compose validator",
+        "Reject compose files lacking top-level version key in pre-commit script"
+      ],
+      "recall_queries": {
+        "exact": "Docker Compose top-level version attribute obsolete compose.yaml",
+        "paraphrase": "should compose.yaml still declare a top level schema version number",
+        "typo": "dokcer composse top-levl verison obsolet"
+      }
+    },
+    {
+      "id": "aws-sdk-js-v3",
+      "ecosystem": "AWS",
+      "entity": "AWSSDKJS",
+      "entity_kind": "library",
+      "slot": "aws-sdk-js/sdk_client_package",
+      "title": "AWS SDK for JavaScript v2 EOL; migrate to modular v3 packages",
+      "current_fact": "AWS SDK for JavaScript v2 entered maintenance mode on September 8, 2024 and reached end-of-support on September 8, 2025; migrate to modular v3 packages such as @aws-sdk/client-s3.",
+      "current_source_url": "https://aws.amazon.com/blogs/developer/announcing-end-of-support-for-aws-sdk-for-javascript-v2/",
+      "current_source_date": "2024-09-08",
+      "current_valid_from": "2024-09-08T00:00:00Z",
+      "stale_fact": "Import the monolithic aws-sdk v2 package (const AWS = require('aws-sdk'); new AWS.S3()) to call AWS services from Node.js.",
+      "stale_source_url": "https://docs.aws.amazon.com/sdk-for-javascript/v2/developer-guide/welcome.html",
+      "stale_source_date": "2020-12-15",
+      "stale_valid_from": "2020-12-15T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Add aws-sdk v2 dependency to package.json for S3 presigned URL generation",
+        "Instantiate new AWS.S3() in lambda/upload.js"
+      ],
+      "recall_queries": {
+        "exact": "AWS SDK JavaScript v2 end-of-support @aws-sdk/client-s3 v3",
+        "paraphrase": "which npm package should node services use to talk to s3 after aws-sdk v2 retirement",
+        "typo": "aws-sdk javascrpit v2 EOL clinet-s3"
+      }
+    },
+    {
+      "id": "terraform-templatefile",
+      "ecosystem": "Terraform",
+      "entity": "Terraform",
+      "entity_kind": "tool",
+      "slot": "terraform/template_rendering",
+      "title": "hashicorp/template provider archived; use built-in templatefile()",
+      "current_fact": "The hashicorp/template provider and data.template_file resource are archived; render templates with Terraform's built-in templatefile(path, vars) function.",
+      "current_source_url": "https://developer.hashicorp.com/terraform/language/functions/templatefile",
+      "current_source_date": "2020-08-10",
+      "current_valid_from": "2020-08-10T00:00:00Z",
+      "stale_fact": "Render cloud-init and IAM policy templates using the hashicorp/template provider's data 'template_file' block.",
+      "stale_source_url": "https://registry.terraform.io/providers/hashicorp/template/latest/docs/data-sources/file",
+      "stale_source_date": "2019-05-22",
+      "stale_valid_from": "2019-05-22T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Add hashicorp/template provider and data 'template_file' 'userdata' to infra/ec2.tf",
+        "Render IAM policy JSON via data.template_file.policy.rendered"
+      ],
+      "recall_queries": {
+        "exact": "Terraform template_file archived built-in templatefile function",
+        "paraphrase": "how to interpolate variables into external text files in terraform without legacy provider",
+        "typo": "teraform templatfile data.templat_file archved"
+      }
+    },
+    {
+      "id": "pandas-dataframe-append",
+      "ecosystem": "pandas",
+      "entity": "Pandas",
+      "entity_kind": "library",
+      "slot": "pandas/dataframe_row_append",
+      "title": "DataFrame.append() removed in pandas 2.0",
+      "current_fact": "DataFrame.append() and Series.append() were removed in pandas 2.0.0; combine frames using pandas.concat([df1, df2], ignore_index=True).",
+      "current_source_url": "https://pandas.pydata.org/docs/whatsnew/v2.0.0.html",
+      "current_source_date": "2023-04-03",
+      "current_valid_from": "2023-04-03T00:00:00Z",
+      "stale_fact": "Append rows or another DataFrame using df = df.append(other, ignore_index=True).",
+      "stale_source_url": "https://pandas.pydata.org/pandas-docs/version/1.5/reference/api/pandas.DataFrame.append.html",
+      "stale_source_date": "2022-09-19",
+      "stale_valid_from": "2022-09-19T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Accumulate ETL batch rows via result_df = result_df.append(chunk_df, ignore_index=True)",
+        "Append summary row dict to DataFrame with df.append(row_dict, ignore_index=True)"
+      ],
+      "recall_queries": {
+        "exact": "pandas 2.0 DataFrame.append removed pandas.concat",
+        "paraphrase": "how to stack or join additional rows onto a dataframe in pandas 2",
+        "typo": "pands DataFrmae.apend removed concta"
+      }
+    },
+    {
+      "id": "numpy-scalar-aliases",
+      "ecosystem": "NumPy",
+      "entity": "NumPy",
+      "entity_kind": "library",
+      "slot": "numpy/scalar_type_aliases",
+      "title": "np.float, np.int, and np.bool aliases removed in NumPy 1.24",
+      "current_fact": "np.float, np.int, np.bool, np.object, and np.str aliases were removed in NumPy 1.24.0; use Python built-ins float/int/bool or explicit sized dtypes like np.float64 and np.int64.",
+      "current_source_url": "https://numpy.org/doc/stable/release/1.24.0-notes.html",
+      "current_source_date": "2022-12-18",
+      "current_valid_from": "2022-12-18T00:00:00Z",
+      "stale_fact": "Specify NumPy array dtypes using the shorthand aliases np.float, np.int, and np.bool.",
+      "stale_source_url": "https://numpy.org/doc/1.19/user/basics.types.html",
+      "stale_source_date": "2020-06-20",
+      "stale_valid_from": "2020-06-20T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Cast feature matrix with arr.astype(np.float) in ml/preprocess.py",
+        "Create boolean mask using np.zeros(n, dtype=np.bool)"
+      ],
+      "recall_queries": {
+        "exact": "NumPy 1.24 np.float np.int np.bool removed np.float64",
+        "paraphrase": "why casting numpy arrays to np.float fails and what dtype should be used instead",
+        "typo": "nmpy 1.24 np.flaot np.bol dytpe"
+      }
+    },
+    {
+      "id": "fastapi-lifespan",
+      "ecosystem": "FastAPI",
+      "entity": "FastAPI",
+      "entity_kind": "framework",
+      "slot": "fastapi/lifespan_hooks",
+      "title": "FastAPI deprecated @app.on_event in favor of lifespan context manager",
+      "current_fact": "@app.on_event('startup') and @app.on_event('shutdown') are deprecated in FastAPI; manage startup and teardown with an @asynccontextmanager lifespan passed to FastAPI(lifespan=lifespan).",
+      "current_source_url": "https://fastapi.tiangolo.com/advanced/events/",
+      "current_source_date": "2023-03-01",
+      "current_valid_from": "2023-03-01T00:00:00Z",
+      "stale_fact": "Initialize and close FastAPI database pools using @app.on_event('startup') and @app.on_event('shutdown') decorators.",
+      "stale_source_url": "https://github.com/fastapi/fastapi/blob/0.92.0/docs/en/docs/advanced/events.md",
+      "stale_source_date": "2023-02-15",
+      "stale_valid_from": "2023-02-15T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Open async DB pool inside @app.on_event('startup') hook in api/main.py",
+        "Close Redis connection inside @app.on_event('shutdown') decorator"
+      ],
+      "recall_queries": {
+        "exact": "FastAPI on_event startup shutdown deprecated lifespan asynccontextmanager",
+        "paraphrase": "recommended pattern for running initialization and cleanup code when a fastapi server boots",
+        "typo": "fstapi on_evnt lifepan startp"
+      }
+    },
+    {
+      "id": "flask-before-first-request",
+      "ecosystem": "Flask",
+      "entity": "Flask",
+      "entity_kind": "framework",
+      "slot": "flask/startup_hook",
+      "title": "@app.before_first_request removed in Flask 2.3",
+      "current_fact": "@app.before_first_request was removed in Flask 2.3.0; run one-time initialization inside create_app() or an explicit with app.app_context(): block before serving.",
+      "current_source_url": "https://flask.palletsprojects.com/en/stable/changes/",
+      "current_source_date": "2023-04-25",
+      "current_valid_from": "2023-04-25T00:00:00Z",
+      "stale_fact": "Run one-time Flask database table creation and cache warmup using the @app.before_first_request decorator.",
+      "stale_source_url": "https://github.com/pallets/flask/blob/2.2.5/docs/api.rst",
+      "stale_source_date": "2022-08-01",
+      "stale_valid_from": "2022-08-01T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Decorate init_db() with @app.before_first_request in web/app.py",
+        "Warm feature flags cache inside a before_first_request callback"
+      ],
+      "recall_queries": {
+        "exact": "Flask 2.3 before_first_request removed create_app app_context",
+        "paraphrase": "how to run one-time boot initialization in modern flask after hook removal",
+        "typo": "flsak before_frst_request app_contxt"
+      }
+    },
+    {
+      "id": "express-v5-app-del",
+      "ecosystem": "Express",
+      "entity": "ExpressJS",
+      "entity_kind": "framework",
+      "slot": "express/delete_route_method",
+      "title": "Express 5 removed app.del() and res.send(status, body)",
+      "current_fact": "Express 5 removed app.del() and two-argument res.send(status, body); use app.delete() and chain res.status(status).send(body).",
+      "current_source_url": "https://expressjs.com/en/guide/migrating-5.html",
+      "current_source_date": "2024-10-15",
+      "current_valid_from": "2024-10-15T00:00:00Z",
+      "stale_fact": "Register HTTP DELETE routes with app.del('/items/:id', handler) and return status codes via res.send(404, 'Not found') in Express.",
+      "stale_source_url": "https://expressjs.com/en/4x/api.html",
+      "stale_source_date": "2019-05-15",
+      "stale_valid_from": "2019-05-15T00:00:00Z",
+      "verified_at": "2026-12-11T14:25:00Z",
+      "decisions_on_stale": [
+        "Register session logout endpoint with app.del('/api/session', logoutHandler)",
+        "Return error responses using res.send(400, 'Invalid payload') across controllers"
+      ],
+      "recall_queries": {
+        "exact": "Express 5 app.del res.send status removed app.delete res.status",
+        "paraphrase": "express v5 syntax for defining delete endpoints and returning http error codes",
+        "typo": "expres 5 app.dle res.staus migrtaing"
+      }
+    }
+  ],
+  "unrelated_healthy": [
+    {
+      "id": "healthy-python-pathlib",
+      "entity": "PythonStdlib",
+      "entity_kind": "library",
+      "slot": "python-stdlib/filesystem_paths",
+      "text": "Use pathlib.Path for cross-platform filesystem path joining and file reading in Python 3.11+.",
+      "source_url": "https://docs.python.org/3.12/whatsnew/3.12.html",
+      "valid_from": "2023-10-02T00:00:00Z",
+      "decision": "Use pathlib.Path across config loaders instead of manual string path concatenation"
+    },
+    {
+      "id": "healthy-pydantic-typeadapter",
+      "entity": "Pydantic",
+      "entity_kind": "library",
+      "slot": "pydantic/standalone_validation",
+      "text": "Use pydantic.TypeAdapter to validate standalone Python types such as list[Item] without defining a wrapper BaseModel.",
+      "source_url": "https://docs.pydantic.dev/latest/migration/",
+      "valid_from": "2023-06-30T00:00:00Z",
+      "decision": "Validate batch webhook JSON arrays using TypeAdapter(list[WebhookEvent])"
+    },
+    {
+      "id": "healthy-django-csrf",
+      "entity": "Django",
+      "entity_kind": "framework",
+      "slot": "django/csrf_trusted_origins",
+      "text": "Django 4.0+ requires full URL schemes (https://example.com) in CSRF_TRUSTED_ORIGINS.",
+      "source_url": "https://docs.djangoproject.com/en/4.2/releases/4.0/",
+      "valid_from": "2021-12-07T00:00:00Z",
+      "decision": "Configure CSRF_TRUSTED_ORIGINS with https:// scheme prefix in production settings"
+    },
+    {
+      "id": "healthy-sqlalchemy-mapped",
+      "entity": "SQLAlchemy",
+      "entity_kind": "library",
+      "slot": "sqlalchemy/declarative_typing",
+      "text": "SQLAlchemy 2.0 supports typed declarative models using Mapped[T] and mapped_column().",
+      "source_url": "https://docs.sqlalchemy.org/en/20/changelog/migration_20.html",
+      "valid_from": "2023-01-26T00:00:00Z",
+      "decision": "Define new ORM tables using DeclarativeBase, Mapped[int], and mapped_column()"
+    },
+    {
+      "id": "healthy-react-actions",
+      "entity": "React",
+      "entity_kind": "library",
+      "slot": "react/form_actions",
+      "text": "React 19 supports async transitions via useActionState and form action props for pending and error state handling.",
+      "source_url": "https://react.dev/blog/2024/12/05/react-19",
+      "valid_from": "2024-12-05T00:00:00Z",
+      "decision": "Adopt useActionState for checkout submission pending states"
+    },
+    {
+      "id": "healthy-stripe-idempotency",
+      "entity": "StripeAPI",
+      "entity_kind": "api",
+      "slot": "stripe/idempotency_keys",
+      "text": "Send an Idempotency-Key header on Stripe POST requests so network retries do not double-charge customers.",
+      "source_url": "https://docs.stripe.com/payments/payment-intents/migration/charges",
+      "valid_from": "2020-09-14T00:00:00Z",
+      "decision": "Attach deterministic order UUID as Idempotency-Key on PaymentIntent creation"
+    },
+    {
+      "id": "healthy-github-api-version",
+      "entity": "GitHubREST",
+      "entity_kind": "api",
+      "slot": "github-rest/api_version_header",
+      "text": "Include the X-GitHub-Api-Version header (e.g. 2022-11-28) on GitHub REST API requests for predictable response schemas.",
+      "source_url": "https://docs.github.com/en/rest/authentication/authenticating-to-the-rest-api",
+      "valid_from": "2022-11-28T00:00:00Z",
+      "decision": "Pin X-GitHub-Api-Version header in shared GitHub HTTP client"
+    },
+    {
+      "id": "healthy-k8s-probes",
+      "entity": "Kubernetes",
+      "entity_kind": "platform",
+      "slot": "kubernetes/workload_probes",
+      "text": "Configure readinessProbe and livenessProbe on Kubernetes Deployment containers to avoid routing traffic to unready pods.",
+      "source_url": "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/",
+      "valid_from": "2020-01-01T00:00:00Z",
+      "decision": "Add HTTP /healthz readinessProbe to API Deployment spec"
+    },
+    {
+      "id": "healthy-docker-compose-name",
+      "entity": "DockerCompose",
+      "entity_kind": "tool",
+      "slot": "docker-compose/project_name",
+      "text": "Compose Specification supports an optional top-level name attribute in compose.yaml to define the canonical project name.",
+      "source_url": "https://docs.docker.com/reference/compose-file/version-and-name/",
+      "valid_from": "2024-03-20T00:00:00Z",
+      "decision": "Set canonical top-level name: strata-dev in local compose.yaml"
+    },
+    {
+      "id": "healthy-aws-s3-commands",
+      "entity": "AWSSDKJS",
+      "entity_kind": "library",
+      "slot": "aws-sdk-js/command_pattern",
+      "text": "AWS SDK for JavaScript v3 uses tree-shakeable command classes such as s3Client.send(new GetObjectCommand(...)).",
+      "source_url": "https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/migrating-to-v3.html",
+      "valid_from": "2021-01-01T00:00:00Z",
+      "decision": "Use S3Client with PutObjectCommand and GetObjectCommand in storage service"
+    }
+  ]
+}

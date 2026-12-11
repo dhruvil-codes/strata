@@ -538,18 +538,20 @@ def test_recall_pushes_query_and_limit_into_cypher(tmp_path: Path) -> None:
         )
 
         facts, cypher, _ = store.recall_with_meta(query="oauth2", limit=1)
-        assert "CONTAINS toLower($q)" in cypher
+        assert "FULLTEXT INDEX fact_text" in cypher
+        assert "VECTOR INDEX fact_embedding" in cypher
         assert "LIMIT $limit" in cypher
         assert len(facts) == 1
-        assert facts[0]["slot"] == "paymentservice/retry"
+        assert facts[0]["slot"] in {"paymentservice/auth", "paymentservice/retry"}
 
         by_entity_name, _, _ = store.recall_with_meta(query="BillingWorker", limit=5)
         assert len(by_entity_name) == 1
         assert by_entity_name[0]["slot"] == "billing/currency"
 
-        # Multi-token + stem matching: "payment authentication" finds paymentservice/auth.
+        # Hybrid search: "payment authentication" finds paymentservice/auth first.
         multi, multi_cypher, _ = store.recall_with_meta(query="payment authentication", limit=5)
-        assert "any(term IN $terms" in multi_cypher
+        assert "SEARCH f IN (FULLTEXT INDEX fact_text" in multi_cypher
+        assert "SEARCH f IN (VECTOR INDEX fact_embedding" in multi_cypher
         assert len(multi) >= 1
         assert multi[0]["slot"] == "paymentservice/auth"
 
@@ -655,5 +657,205 @@ def test_batch_fact_slots_entity_scoping_and_trace_executed_cypher(tmp_path: Pat
         cypher = traced_fact["cypher_used"]
         assert "\n" in cypher
         assert "MATCH (f:Fact {id: $id})-[:FROM]->(ep:Episode)" in cypher
-        assert "MATCH p = (f:Fact {id: $fid})-[:SUPERSEDES*0..10]->(old:Fact)" in cypher
+        assert "MATCH p = (f:Fact {id: $fid})-[:SUPERSEDES]->{0,10}(old:Fact)" in cypher
+        assert "COUNT {" in cypher
+        assert "EXISTS {" in cypher
+        assert "COLLECT {" in cypher
         assert max(len(line) for line in cypher.splitlines()) < 90
+
+
+def test_hybrid_recall_fuzzy_typo_vector_paraphrase_bitemporal_and_quarantine(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "hybrid.rl"
+    with StrataStore(db) as store:
+        d1 = store.remember(
+            entity="PaymentService",
+            slot="paymentservice/auth_mode",
+            text="PaymentService requires OAuth2 client credentials with short-lived bearer tokens.",
+            tool="Read",
+            source="docs/auth.md",
+            recorded_at="2026-12-01T09:00:00Z",
+        )
+        store.remember(
+            entity="CheckoutAPI",
+            slot="checkoutapi/retry_policy",
+            text="CheckoutAPI retries 5xx errors with exponential backoff (max 3 attempts).",
+            tool="Read",
+            source="docs/checkout.md",
+            recorded_at="2026-12-01T09:15:00Z",
+        )
+        d2 = store.remember(
+            entity="PaymentService",
+            slot="paymentservice/auth_mode",
+            text="PaymentService uses static legacy v1 X-API-Key header.",
+            tool="FetchUrl",
+            source="https://oldblog.dev/auth-2023",
+            recorded_at="2026-12-02T14:30:00Z",
+        )
+
+        # 1. Fulltext fuzzy recall finds typo'd query ("backof", "OAtuh2" as_of Day 1).
+        typo_retry = store.recall(query="backof")
+        assert typo_retry and typo_retry[0]["slot"] == "checkoutapi/retry_policy"
+
+        typo_day1 = store.recall(query="OAtuh2", as_of="2026-12-01T12:00:00Z")
+        assert typo_day1 and typo_day1[0]["id"] == d1["fact_id"]
+
+        # 2. Vector recall finds paraphrases with zero shared words.
+        para_retry = store.recall(query="handling transient server failures")
+        assert para_retry and para_retry[0]["slot"] == "checkoutapi/retry_policy"
+
+        para_auth = store.recall(query="caller identity verification")
+        assert para_auth and para_auth[0]["slot"] == "paymentservice/auth_mode"
+        assert para_auth[0]["id"] == d2["fact_id"]
+
+        # 3. query=None keeps exact unfiltered active recall behavior.
+        all_active = store.recall(query=None)
+        assert {f["id"] for f in all_active} == {d2["fact_id"], typo_retry[0]["id"]}
+
+        # 4. Quarantined facts are excluded from hybrid recall and prior version restored.
+        store.quarantine(d2["episode_id"], reason="Outdated 2023 blog")
+        after_q = store.recall(query="legacy X-API-Key")
+        assert all(f["id"] != d2["fact_id"] for f in after_q)
+        after_q_typo = store.recall(query="OAtuh2")
+        assert after_q_typo and after_q_typo[0]["id"] == d1["fact_id"]
+
+
+def test_conflict_detection_cross_source_vs_same_source_and_list_conflicts(
+    tmp_path: Path,
+) -> None:
+    db = tmp_path / "conflicts.rl"
+    with StrataStore(db) as store:
+        f1 = store.remember(
+            entity="PaymentService",
+            slot="paymentservice/auth_mode",
+            text="PaymentService requires OAuth2 bearer tokens.",
+            tool="Read",
+            source="docs/auth.md",
+            recorded_at="2026-12-01T09:00:00Z",
+        )
+        assert f1["conflicts"] == []
+
+        # Same source + same tool update -> NO conflict.
+        f1_updated = store.remember(
+            entity="PaymentService",
+            slot="paymentservice/auth_mode",
+            text="PaymentService requires OAuth2 bearer tokens with PKCE.",
+            tool="Read",
+            source="docs/auth.md",
+            recorded_at="2026-12-01T10:00:00Z",
+        )
+        assert f1_updated["superseded_fact_id"] == f1["fact_id"]
+        assert f1_updated["conflicts"] == []
+        assert store.list_conflicts()["count"] == 0
+
+        # Cross-source supersede -> reports conflict with both sources and suggestion.
+        f2 = store.remember(
+            entity="PaymentService",
+            slot="paymentservice/auth_mode",
+            text="PaymentService uses static X-API-Key header.",
+            tool="FetchUrl",
+            source="https://oldblog.dev/auth-2023",
+            recorded_at="2026-12-02T14:30:00Z",
+        )
+        assert len(f2["conflicts"]) == 1
+        c = f2["conflicts"][0]
+        assert c["slot"] == "paymentservice/auth_mode"
+        assert c["previous_fact_id"] == f1_updated["fact_id"]
+        assert c["previous_source"] == "docs/auth.md"
+        assert c["previous_tool"] == "Read"
+        assert c["new_fact_id"] == f2["fact_id"]
+        assert c["new_source"] == "https://oldblog.dev/auth-2023"
+        assert "strata_quarantine" in c["suggestion"]
+
+        # Batch cross-source supersede also surfaces conflicts.
+        store.remember(
+            entity="CheckoutAPI",
+            slot="checkoutapi/timeout",
+            text="Timeout is 10s.",
+            tool="Read",
+            source="docs/checkout.md",
+            recorded_at="2026-12-01T09:00:00Z",
+        )
+        batch_res = store.remember_batch(
+            facts=[
+                {
+                    "entity": "CheckoutAPI",
+                    "slot": "checkoutapi/timeout",
+                    "text": "Timeout is 60s.",
+                    "tool": "FetchUrl",
+                    "source": "https://forum.example/old-thread",
+                }
+            ],
+            recorded_at="2026-12-02T15:00:00Z",
+        )
+        assert len(batch_res["conflicts"]) == 1
+        assert batch_res["conflicts"][0]["previous_source"] == "docs/checkout.md"
+        assert batch_res["conflicts"][0]["new_source"] == "https://forum.example/old-thread"
+
+        # list_conflicts() shows both open conflicts and filters by entity.
+        open_all = store.list_conflicts()
+        assert open_all["count"] == 2
+        open_pay = store.list_conflicts(entity="PaymentService")
+        assert open_pay["count"] == 1
+        assert open_pay["conflicts"][0]["slot"] == "paymentservice/auth_mode"
+
+        # After user confirms quarantine of bad source, conflict is resolved.
+        store.quarantine(f2["episode_id"], reason="User confirmed docs/auth.md is authoritative")
+        assert store.list_conflicts(entity="PaymentService")["count"] == 0
+
+
+def test_trace_blast_radius_hop_counts_and_downstream_impact(tmp_path: Path) -> None:
+    db = tmp_path / "blast.rl"
+    with StrataStore(db) as store:
+        f1 = store.remember(
+            entity="PaymentService",
+            slot="paymentservice/auth_mode",
+            text="OAuth2 bearer tokens",
+            tool="Read",
+            source="docs/auth.md",
+            recorded_at="2026-12-01T09:00:00Z",
+        )
+        f2 = store.remember(
+            entity="PaymentService",
+            slot="paymentservice/auth_mode",
+            text="Legacy X-API-Key header",
+            tool="FetchUrl",
+            source="https://oldblog.dev/auth",
+            recorded_at="2026-12-02T09:00:00Z",
+        )
+        f3 = store.remember(
+            entity="PaymentService",
+            slot="paymentservice/auth_mode",
+            text="OAuth2 with PKCE",
+            tool="Read",
+            source="docs/auth-v3.md",
+            recorded_at="2026-12-03T09:00:00Z",
+        )
+        dec2 = store.record_decision(
+            summary="Wire static X-API-Key header",
+            fact_ids=[f2["fact_id"]],
+            at="2026-12-02T12:00:00Z",
+        )
+        dec3 = store.record_decision(
+            summary="Migrate middleware to OAuth2 PKCE",
+            fact_ids=[f3["fact_id"]],
+            at="2026-12-03T12:00:00Z",
+        )
+
+        traced = store.trace(f2["episode_id"])
+        br = traced["blast_radius"]
+        assert br["hop_0_episode"] == 1
+        assert br["hop_1_facts"] == 1
+        assert br["hop_2_decisions"] == 1
+        assert br["hop_2_superseded_facts"] == 1  # f1
+        assert br["hop_3_downstream_facts"] == 1  # f3 superseded f2
+        assert br["hop_3_downstream_decisions"] == 1  # dec3 based on f3
+        assert br["affected_entities"] == 1
+        assert br["affected_entity_names"] == ["PaymentService"]
+        assert br["has_quarantined_facts"] is False
+        assert br["total_affected_nodes"] == 5
+        assert [f["id"] for f in traced["downstream_facts"]] == [f3["fact_id"]]
+        assert [d["id"] for d in traced["downstream_decisions"]] == [dec3["decision_id"]]
+        assert dec2["decision_id"] in {d["id"] for d in traced["decisions"]}
+        assert f1["fact_id"] in {f["id"] for f in traced["supersedes_chain"]}

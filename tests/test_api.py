@@ -212,6 +212,7 @@ def test_mcp_and_proxy_avoid_storage_locked_when_server_running(tmp_path: Path) 
         tool_names = {t.name for t in registered_tools}
         assert tool_names == {
             "strata_context",
+            "strata_conflicts",
             "strata_remember",
             "strata_remember_batch",
             "strata_recall",
@@ -321,7 +322,10 @@ def test_cli_install_empty_dir_strict_idempotency(
     assert "Detected coding agents: none locally" in res1.output
 
     snap1 = _snapshot(project_dir)
-    assert sorted(snap1.keys()) == [".cursor/mcp.json", ".mcp.json", "SKILL.md", "strata.rl"]
+    assert sorted(snap1.keys()) == [".cursor/mcp.json", ".gitignore", ".mcp.json", "SKILL.md", "strata.rl"]
+    gitignore_lines = (project_dir / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert "strata.rl" in gitignore_lines
+    assert "strata.rl-*" in gitignore_lines
 
     res2 = runner.invoke(cli_app, ["install"])
     assert res2.exit_code == 0, res2.output
@@ -329,7 +333,7 @@ def test_cli_install_empty_dir_strict_idempotency(
 
     snap2 = _snapshot(project_dir)
     assert sorted(snap2.keys()) == sorted(snap1.keys())
-    for rel in [".cursor/mcp.json", ".mcp.json", "SKILL.md"]:
+    for rel in [".cursor/mcp.json", ".gitignore", ".mcp.json", "SKILL.md"]:
         assert snap2[rel] == snap1[rel]
 
 
@@ -1008,3 +1012,162 @@ def test_claude_hooks_merged_and_context_hook_cli(
     decoded = proc.stdout.decode("utf-8", errors="replace")
     assert "AuthFlow" in decoded
     assert "JWT" in decoded
+
+
+def test_cli_install_factory_droid_local_and_global(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+
+    runner = CliRunner()
+    proj = tmp_path / "droid_proj"
+    proj.mkdir()
+    fake_home = tmp_path / "droid_home"
+    (fake_home / ".factory").mkdir(parents=True)
+
+    # Pre-seed both project-local and global ~/.factory/mcp.json with unrelated servers.
+    (proj / ".factory").mkdir(parents=True)
+    local_mcp = proj / ".factory" / "mcp.json"
+    local_mcp.write_text(
+        json.dumps({"mcpServers": {"local_srv": {"type": "stdio", "command": "local", "args": []}}}),
+        encoding="utf-8",
+    )
+    global_mcp = fake_home / ".factory" / "mcp.json"
+    global_mcp.write_text(
+        json.dumps({"mcpServers": {"global_srv": {"type": "stdio", "command": "global", "args": []}}}),
+        encoding="utf-8",
+    )
+
+    monkeypatch.chdir(proj)
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+    monkeypatch.setenv("PATH", "")
+
+    expected_entry = {"type": "stdio", "command": "strata", "args": ["mcp"]}
+
+    # 1. --local-only configures .factory/mcp.json and AGENTS.md without touching ~/.factory/mcp.json.
+    res_local = runner.invoke(cli_app, ["install", "--local-only"])
+    assert res_local.exit_code == 0, res_local.output
+    assert "Factory Droid" in res_local.output
+    assert "Codex" not in res_local.output
+
+    local_cfg = json.loads(local_mcp.read_text(encoding="utf-8"))
+    assert "local_srv" in local_cfg["mcpServers"]
+    assert local_cfg["mcpServers"]["strata"] == expected_entry
+
+    agents_md = proj / "AGENTS.md"
+    assert agents_md.is_file()
+    assert "<!-- strata:begin -->" in agents_md.read_text(encoding="utf-8")
+
+    global_before = json.loads(global_mcp.read_text(encoding="utf-8"))
+    assert "strata" not in global_before["mcpServers"]
+
+    # 2. Plain install merges into ~/.factory/mcp.json while preserving existing servers.
+    res_global = runner.invoke(cli_app, ["install"])
+    assert res_global.exit_code == 0, res_global.output
+    global_after = json.loads(global_mcp.read_text(encoding="utf-8"))
+    assert "global_srv" in global_after["mcpServers"]
+    assert global_after["mcpServers"]["strata"] == expected_entry
+
+    # 3. Repeat install is idempotent, reports up to date, and does not falsely detect Codex.
+    res_again = runner.invoke(cli_app, ["install"])
+    assert res_again.exit_code == 0, res_again.output
+    assert "All configs already up to date." in res_again.output
+    assert "Factory Droid" in res_again.output
+    assert "Codex" not in res_again.output
+    assert agents_md.read_text(encoding="utf-8").count("<!-- strata:begin -->") == 1
+
+    # 4. Detection via `droid` binary on PATH alone (no ~/.factory or project .factory dir).
+    proj_bin = tmp_path / "droid_bin_proj"
+    proj_bin.mkdir()
+    empty_home = tmp_path / "empty_home"
+    empty_home.mkdir()
+    monkeypatch.chdir(proj_bin)
+    monkeypatch.setenv("HOME", str(empty_home))
+    monkeypatch.setenv("USERPROFILE", str(empty_home))
+    monkeypatch.setattr(shutil, "which", lambda cmd: "/usr/local/bin/droid" if cmd == "droid" else None)
+
+    res_bin = runner.invoke(cli_app, ["install", "--local-only"])
+    assert res_bin.exit_code == 0, res_bin.output
+    assert "Factory Droid" in res_bin.output
+    bin_mcp = json.loads((proj_bin / ".factory" / "mcp.json").read_text(encoding="utf-8"))
+    assert bin_mcp == {"mcpServers": {"strata": expected_entry}}
+    assert (proj_bin / "AGENTS.md").is_file()
+    assert "<!-- strata:begin -->" in (proj_bin / "AGENTS.md").read_text(encoding="utf-8")
+
+
+def test_cli_install_gitignore_idempotency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = CliRunner()
+    fake_home = tmp_path / "gi_home"
+    fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+    monkeypatch.setenv("PATH", "")
+
+    # 1. Missing .gitignore -> created with strata.rl and strata.rl-*, idempotent on repeat.
+    p1 = tmp_path / "p1"
+    p1.mkdir()
+    monkeypatch.chdir(p1)
+    assert runner.invoke(cli_app, ["install", "--local-only"]).exit_code == 0
+    gi1 = p1 / ".gitignore"
+    assert gi1.read_text(encoding="utf-8").splitlines() == ["strata.rl", "strata.rl-*"]
+    res1_again = runner.invoke(cli_app, ["install", "--local-only"])
+    assert res1_again.exit_code == 0, res1_again.output
+    assert "All configs already up to date." in res1_again.output
+    assert gi1.read_text(encoding="utf-8").splitlines() == ["strata.rl", "strata.rl-*"]
+
+    # 2. Existing .gitignore without trailing newline -> preserves content and appends cleanly.
+    p2 = tmp_path / "p2"
+    p2.mkdir()
+    gi2 = p2 / ".gitignore"
+    gi2.write_text("node_modules/", encoding="utf-8")
+    monkeypatch.chdir(p2)
+    assert runner.invoke(cli_app, ["install", "--local-only"]).exit_code == 0
+    text2 = gi2.read_text(encoding="utf-8")
+    assert text2 == "node_modules/\nstrata.rl\nstrata.rl-*\n"
+    assert runner.invoke(cli_app, ["install", "--local-only"]).exit_code == 0
+    assert gi2.read_text(encoding="utf-8") == text2
+
+    # 3. Partial existing entry -> appends only the missing entry without duplicating.
+    p3 = tmp_path / "p3"
+    p3.mkdir()
+    gi3 = p3 / ".gitignore"
+    gi3.write_text("dist/\nstrata.rl\n", encoding="utf-8")
+    monkeypatch.chdir(p3)
+    assert runner.invoke(cli_app, ["install", "--local-only"]).exit_code == 0
+    lines3 = gi3.read_text(encoding="utf-8").splitlines()
+    assert lines3 == ["dist/", "strata.rl", "strata.rl-*"]
+
+    # 4. Root-anchored /strata.rl and /strata.rl-* already present -> unchanged.
+    p4 = tmp_path / "p4"
+    p4.mkdir()
+    gi4 = p4 / ".gitignore"
+    original4 = "/strata.rl\n/strata.rl-*\n"
+    gi4.write_text(original4, encoding="utf-8")
+    monkeypatch.chdir(p4)
+    assert runner.invoke(cli_app, ["install", "--local-only"]).exit_code == 0
+    assert gi4.read_text(encoding="utf-8") == original4
+
+
+def test_cli_serve_port_in_use_fails_cleanly(tmp_path: Path) -> None:
+    runner = CliRunner()
+    db = tmp_path / "busy.rl"
+
+    blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        blocker.bind(("127.0.0.1", 0))
+        blocker.listen(1)
+        busy_port = int(blocker.getsockname()[1])
+
+        res = runner.invoke(
+            cli_app,
+            ["serve", "--db", str(db), "--host", "127.0.0.1", "--port", str(busy_port), "--no-open"],
+        )
+        assert res.exit_code != 0
+        assert f"port {busy_port} is in use" in res.output.lower()
+        assert "--port" in res.output
+        assert "serving" not in res.output.lower()
+    finally:
+        blocker.close()

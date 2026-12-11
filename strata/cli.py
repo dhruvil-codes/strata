@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import sys
 import threading
 from typing import Any
@@ -46,12 +48,12 @@ Read `SKILL.md` for full instructions:
 
 DEFAULT_SKILL_MD = """---
 name: strata-memory
-description: Bitemporal memory graph and provenance debugger for coding agents (Claude Code, Cursor, Windsurf, Gemini CLI, Codex, Antigravity).
+description: Bitemporal memory graph and provenance debugger for coding agents (Claude Code, Codex, Cursor, Factory Droid, Windsurf, Gemini CLI, Antigravity).
 ---
 
 # Strata Memory Protocol
 
-Store, recall, trace, and quarantine project facts in `./strata.rl`.
+Store, recall, trace, and quarantine project facts in `./strata.rl` for Claude Code, Codex, Cursor, Factory Droid, Windsurf, Gemini CLI, and Antigravity.
 
 ## Workflow
 
@@ -64,8 +66,9 @@ Store, recall, trace, and quarantine project facts in `./strata.rl`.
    - `tool`: tool that produced the evidence (for example, `"Read"`, `"FetchUrl"`, `"Execute"`).
    - `source`: exact file path, URL, or command backing the claim (for example, `"docs/auth.md"`).
 4. **Link code decisions to memories.** When making a code or config change based on recalled memories, call `strata_record_decision(summary, fact_ids)` (or pass `decisions` inside `strata_remember_batch`).
-5. **Trace and quarantine bad memories.** If a stored fact turns out to be stale or wrong, call `strata_trace(node_id)` to find its root source and every affected decision, then call `strata_quarantine(target_id, reason)` to reject that source, flag affected decisions, and restore the prior valid version.
-6. **Report back in plain English.** When summarizing saved or recalled memories for the user, group points by component in plain English. Do not dump raw internal IDs (`fact_xxxx`, `ep_xxxx`, `dec_xxxx`) unless the user specifically asks for them.
+5. **Surface source conflicts and ask the user.** Whenever `strata_remember`, `strata_remember_batch`, or `strata_conflicts()` returns a conflict (a slot superseded by a different source or tool), do **not** silently quarantine either source. Show the user both sources and claims in plain English and ask which one to trust (for example: `"docs/auth.md says OAuth2; oldblog.dev (2023) says API key. Block oldblog.dev?"`). Only call `strata_quarantine(target_id, reason)` after the user confirms (or if the user has already instructed you to auto-block bad sources).
+6. **Trace and quarantine bad memories.** When a stored fact is confirmed stale or wrong, call `strata_trace(node_id)` to inspect its root source, version chain, and hop-by-hop blast radius, then call `strata_quarantine(target_id, reason)` to reject that source, flag affected decisions, and restore the prior valid version.
+7. **Report back in plain English.** When summarizing saved or recalled memories for the user, group points by component in plain English. Do not dump raw internal IDs (`fact_xxxx`, `ep_xxxx`, `dec_xxxx`) unless the user specifically asks for them.
 
 ## CLI fallback
 
@@ -75,6 +78,7 @@ When MCP tools are not wired up, run the CLI directly (auto-outputs JSON when pi
 strata status
 strata context
 strata recall --entity PaymentService
+strata conflicts
 strata batch --file memories.json
 strata remember --entity PaymentService --slot paymentservice/auth_mode --text "..." --tool Read --source docs/auth.md
 strata decision --summary "..." --fact-id <fact_id>
@@ -84,6 +88,8 @@ strata quarantine <fact_or_episode_id> --reason "..."
 """
 
 MCP_SERVER_ENTRY = {"command": "strata", "args": ["mcp"]}
+DROID_MCP_SERVER_ENTRY = {"type": "stdio", "command": "strata", "args": ["mcp"]}
+GITIGNORE_ENTRIES = ("strata.rl", "strata.rl-*")
 
 
 def _console() -> Console:
@@ -109,8 +115,9 @@ def _resolve_db(db: str | None) -> Path:
     return Path(raw).expanduser().resolve()
 
 
-def _merge_mcp_json(path: Path) -> str:
+def _merge_mcp_json(path: Path, entry: dict[str, Any] | None = None) -> str:
     """Safely merge the `strata` MCP server entry into a JSON config file."""
+    target_entry = entry if entry is not None else MCP_SERVER_ENTRY
     existed = path.exists()
     data: dict[str, Any] = {}
     if existed:
@@ -127,13 +134,38 @@ def _merge_mcp_json(path: Path) -> str:
         servers = {}
         data["mcpServers"] = servers
 
-    if servers.get("strata") == MCP_SERVER_ENTRY:
+    if servers.get("strata") == target_entry:
         return "unchanged"
 
-    servers["strata"] = dict(MCP_SERVER_ENTRY)
+    copied = dict(target_entry)
+    if isinstance(copied.get("args"), list):
+        copied["args"] = list(copied["args"])
+    servers["strata"] = copied
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     return "updated" if existed else "created"
+
+
+def _ensure_gitignore(path: Path) -> str:
+    """Idempotently ensure strata.rl and strata.rl-* are listed in .gitignore."""
+    existed = path.exists()
+    if existed:
+        content = path.read_text(encoding="utf-8")
+        existing_lines = {line.strip() for line in content.splitlines()}
+        missing = [
+            entry
+            for entry in GITIGNORE_ENTRIES
+            if entry not in existing_lines and f"/{entry}" not in existing_lines
+        ]
+        if not missing:
+            return "unchanged"
+        sep = "" if (not content or content.endswith("\n")) else "\n"
+        path.write_text(content + sep + "\n".join(missing) + "\n", encoding="utf-8")
+        return "updated"
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(GITIGNORE_ENTRIES) + "\n", encoding="utf-8")
+    return "created"
 
 
 def _upsert_sentinel_block(path: Path, header: str = "") -> str:
@@ -179,6 +211,21 @@ def _has_non_strata_mcp_servers(path: Path) -> bool:
     return any(name != "strata" for name in servers)
 
 
+def _has_non_strata_content(path: Path) -> bool:
+    """Return True if a markdown/rules file exists with content outside the Strata sentinel block."""
+    if not path.is_file():
+        return False
+    try:
+        content = path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    if SENTINEL_BEGIN in content and SENTINEL_END in content:
+        start = content.index(SENTINEL_BEGIN)
+        end = content.index(SENTINEL_END) + len(SENTINEL_END)
+        return bool((content[:start] + content[end:]).strip())
+    return True
+
+
 def _detect_agents(project_dir: Path, home_dir: Path | None = None) -> list[str]:
     """Auto-detect coding agents via project files, home markers, and PATH binaries."""
     home = home_dir if home_dir is not None else Path.home()
@@ -196,6 +243,15 @@ def _detect_agents(project_dir: Path, home_dir: Path | None = None) -> list[str]
             _has_non_strata_mcp_servers(project_dir / ".mcp.json"),
         ),
         (
+            "Codex",
+            [
+                project_dir / ".codex",
+                home / ".codex",
+            ],
+            "codex",
+            _has_non_strata_content(project_dir / "AGENTS.md"),
+        ),
+        (
             "Cursor",
             [
                 project_dir / ".cursorrules",
@@ -204,6 +260,15 @@ def _detect_agents(project_dir: Path, home_dir: Path | None = None) -> list[str]
             ],
             "cursor",
             _has_non_strata_mcp_servers(project_dir / ".cursor" / "mcp.json"),
+        ),
+        (
+            "Factory Droid",
+            [
+                project_dir / ".factory",
+                home / ".factory",
+            ],
+            "droid",
+            _has_non_strata_mcp_servers(project_dir / ".factory" / "mcp.json"),
         ),
         (
             "Windsurf",
@@ -223,16 +288,6 @@ def _detect_agents(project_dir: Path, home_dir: Path | None = None) -> list[str]
                 home / ".gemini",
             ],
             "gemini",
-            False,
-        ),
-        (
-            "Codex",
-            [
-                project_dir / "AGENTS.md",
-                project_dir / ".codex",
-                home / ".codex",
-            ],
-            "codex",
             False,
         ),
         (
@@ -324,6 +379,11 @@ def _merge_global_mcp_configs(home_dir: Path | None = None) -> list[tuple[str, s
     if cursor_dir.is_dir():
         target = cursor_dir / "mcp.json"
         results.append(("~/.cursor/mcp.json", _merge_mcp_json(target)))
+
+    factory_dir = home / ".factory"
+    if factory_dir.is_dir():
+        target = factory_dir / "mcp.json"
+        results.append(("~/.factory/mcp.json", _merge_mcp_json(target, entry=DROID_MCP_SERVER_ENTRY)))
 
     return results
 
@@ -433,6 +493,32 @@ def _render_batch_pretty(data: dict[str, Any]) -> None:
     )
 
 
+def _bind_server_socket(host: str, port: int) -> socket.socket:
+    """Bind the listening TCP socket before starting uvicorn so bind errors fail cleanly."""
+    try:
+        addrinfos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE)
+    except OSError as exc:
+        raise OSError(exc.errno, f"cannot resolve {host}:{port}: {exc}") from exc
+
+    last_err: OSError | None = None
+    for family, socktype, proto, _canonname, sockaddr in addrinfos:
+        sock = socket.socket(family, socktype, proto)
+        try:
+            # On Windows, SO_REUSEADDR allows binding over an active listener;
+            # skip it on win32 so port conflicts fail immediately with EADDRINUSE.
+            if os.name != "nt":
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(sockaddr)
+            return sock
+        except OSError as exc:
+            sock.close()
+            last_err = exc
+            if exc.errno == errno.EADDRINUSE:
+                raise
+    assert last_err is not None
+    raise last_err
+
+
 def _run_server(
     db: str | None,
     host: str,
@@ -448,7 +534,21 @@ def _run_server(
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=5) from exc
 
-    url = f"http://{host}:{port}"
+    try:
+        sock = _bind_server_socket(host, port)
+    except OSError as exc:
+        if exc.errno == errno.EADDRINUSE:
+            typer.echo(
+                f"Error: port {port} is in use; pass --port <port> to choose another.",
+                err=True,
+            )
+        else:
+            typer.echo(f"Error: failed to bind {host}:{port}: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    actual_port = int(sock.getsockname()[1])
+    display_host = f"[{host}]" if ":" in host and not host.startswith("[") else host
+    url = f"http://{display_host}:{actual_port}"
     _console().print(f"[green]✓[/green] [bold]Strata[/bold] serving {db_path} at {url}")
 
     should_open = open_browser and not os.environ.get("CI") and not os.environ.get("NO_BROWSER")
@@ -463,8 +563,13 @@ def _run_server(
         timer.daemon = True
         timer.start()
 
-    fastapi_app = create_app(db_path=db_path)
-    uvicorn.run(fastapi_app, host=host, port=port)
+    try:
+        fastapi_app = create_app(db_path=db_path)
+        config = uvicorn.Config(fastapi_app, host=host, port=actual_port)
+        server = uvicorn.Server(config)
+        server.run(sockets=[sock])
+    finally:
+        sock.close()
 
 
 def _ensure_utf8_stdio() -> None:
@@ -549,6 +654,8 @@ def install_cmd(
         else:
             actions.append(("SKILL.md", "unchanged"))
 
+    actions.append((".gitignore", _ensure_gitignore(proj / ".gitignore")))
+
     detected = _detect_agents(proj)
 
     # Always write project-level .mcp.json and .cursor/mcp.json (safe merge).
@@ -584,9 +691,16 @@ def install_cmd(
     if gemini_md.exists() or "Gemini CLI" in detected:
         actions.append(("GEMINI.md", _upsert_sentinel_block(gemini_md)))
 
-    # Codex
+    # Factory Droid
+    factory_mcp = proj / ".factory" / "mcp.json"
+    if factory_mcp.exists() or "Factory Droid" in detected:
+        actions.append(
+            (".factory/mcp.json", _merge_mcp_json(factory_mcp, entry=DROID_MCP_SERVER_ENTRY))
+        )
+
+    # Codex / Factory Droid
     agents_md = proj / "AGENTS.md"
-    if agents_md.exists() or "Codex" in detected:
+    if agents_md.exists() or "Codex" in detected or "Factory Droid" in detected:
         actions.append(("AGENTS.md", _upsert_sentinel_block(agents_md)))
 
     # Global MCP configs (only when parent directories already exist under $HOME).
@@ -860,6 +974,39 @@ def decision_cmd(
                 f"[green]✓[/green] Recorded decision [dim]{result['decision_id']}[/dim] "
                 f"({result['status']}, {len(result['fact_ids'])} linked memories)"
             )
+        else:
+            _emit_json(result)
+    except StorageLockedError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=5) from exc
+    except (ValueError, LookupError, RuntimeError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from exc
+
+
+@app.command("conflicts")
+def conflicts_cmd(
+    entity: str | None = typer.Option(None, "--entity", help="Filter conflicts by entity name/key."),
+    limit: int = typer.Option(20, "--limit", min=1, max=200, help="Maximum conflicts to return."),
+    db: str | None = typer.Option(None, "--db", help="Path to the .rl database file."),
+    url: str | None = typer.Option(None, "--url", help="Running Strata server URL."),
+    as_json: bool | None = typer.Option(None, "--json/--no-json", help="Output raw JSON."),
+    pretty: bool = typer.Option(False, "--pretty", help="Render formatted Rich terminal output."),
+) -> None:
+    """List open cross-source conflicts where an active memory replaced a different source."""
+    try:
+        result = _client(db, url).conflicts(entity=entity, limit=limit)
+        if _should_render_pretty(as_json, pretty):
+            items = result.get("conflicts") or []
+            if not items:
+                _console().print("[green]✓[/green] No open cross-source conflicts.")
+            else:
+                for item in items:
+                    _console().print(
+                        f"[yellow]![/yellow] [bold]{item['slot']}[/bold]: "
+                        f"{item['previous_source']} vs {item['new_source']}"
+                    )
+                    _console().print(f"    {item['suggestion']}")
         else:
             _emit_json(result)
     except StorageLockedError as exc:

@@ -22,6 +22,8 @@ ui/node_modules/
 ui/dist/
 landing/node_modules/
 landing/dist/
+# Copied from node_modules/@relate/relate-wasm by landing/scripts/copy-relate.mjs
+landing/public/relate/
 
 # Local agent directories
 .agents/

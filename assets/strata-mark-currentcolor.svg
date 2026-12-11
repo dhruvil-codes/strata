@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none" role="img" aria-label="Strata">
+  <title>Strata</title>
+  <path d="M16 10H62L56 22H10L16 10Z" fill="#FFD400" />
+  <path d="M11 26H57L51 38H5L11 26Z" fill="currentColor" />
+  <path d="M6 42H52L46 54H0L6 42Z" fill="currentColor" />
+</svg>

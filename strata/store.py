@@ -47,6 +47,52 @@ def _tokenize_query(query: str) -> list[str]:
     return exact_terms + [s for s in stem_terms if s not in exact_terms]
 
 from strata.db_worker import RelateWorker
+from strata.embedding import (
+    EMBEDDING_DIM,
+    VECTOR_MIN_SCORE,
+    build_fulltext_query,
+    embed_fact,
+    embed_text,
+)
+
+
+def _build_conflict_record(
+    *,
+    slot: str,
+    previous_fact_id: str,
+    previous_text: str,
+    previous_source: str,
+    previous_tool: str,
+    new_fact_id: str,
+    new_text: str,
+    new_source: str,
+    new_tool: str,
+) -> dict[str, Any] | None:
+    """Return a conflict descriptor when a different source/tool supersedes an active slot."""
+    prev_src = (previous_source or "").strip()
+    new_src = (new_source or "").strip()
+    prev_tl = (previous_tool or "").strip()
+    new_tl = (new_tool or "").strip()
+    if prev_src.lower() == new_src.lower() and prev_tl.lower() == new_tl.lower():
+        return None
+    if (previous_text or "").strip() == (new_text or "").strip():
+        return None
+    return {
+        "slot": slot,
+        "previous_fact_id": previous_fact_id,
+        "previous_text": previous_text,
+        "previous_source": prev_src,
+        "previous_tool": prev_tl,
+        "new_fact_id": new_fact_id,
+        "new_text": new_text,
+        "new_source": new_src,
+        "new_tool": new_tl,
+        "suggestion": (
+            f"Conflicting sources on `{slot}`: {prev_src or 'unknown'} ({prev_tl or 'unknown'}) says "
+            f'"{previous_text}"; {new_src or "unknown"} ({new_tl or "unknown"}) says "{new_text}". '
+            "Show both sources to the user and ask which to trust before calling strata_quarantine."
+        ),
+    }
 
 
 def utc_now_iso() -> str:
@@ -212,10 +258,12 @@ class StrataStore:
                     },
                 )
 
+            fact_vec = embed_fact(entities=entity_name, slot=slot_key, text=fact_text)
             conn.execute(
                 "MATCH (ep:Episode {id: $ep_id}), (ent:Entity {key: $entity_key}) "
                 "CREATE (new:Fact {"
                 "  id: $fact_id, slot: $slot, text: $text, "
+                f"  embedding: vector($embedding, {EMBEDDING_DIM}, FLOAT32), "
                 "  validFrom: datetime($valid_from), validTo: null, "
                 "  recordedAt: datetime($recorded_at), closedAt: null, "
                 "  status: 'active'"
@@ -228,6 +276,7 @@ class StrataStore:
                     "fact_id": fact_id,
                     "slot": slot_key,
                     "text": fact_text,
+                    "embedding": fact_vec,
                     "valid_from": val_ts,
                     "recorded_at": rec_ts,
                 },
@@ -238,11 +287,13 @@ class StrataStore:
                 "MATCH (old:Fact {slot: $slot})-[:ABOUT]->(:Entity {key: $entity_key}), "
                 "(new:Fact {id: $fact_id}) "
                 "WHERE old.id <> $fact_id AND old.closedAt IS NULL AND old.status = 'active' "
+                "OPTIONAL MATCH (old)-[:FROM]->(old_ep:Episode) "
                 "SET old.validTo = datetime($valid_from), "
                 "    old.closedAt = datetime($recorded_at), "
                 "    old.status = 'superseded' "
                 "CREATE (new)-[:SUPERSEDES]->(old) "
-                "RETURN old.id AS superseded_id",
+                "RETURN old.id AS superseded_id, old.text AS previous_text, "
+                "       old_ep.source AS previous_source, old_ep.tool AS previous_tool",
                 {
                     "slot": slot_key,
                     "entity_key": entity_key,
@@ -252,6 +303,21 @@ class StrataStore:
                 },
             )
             superseded_id = superseded_rows[0]["superseded_id"] if superseded_rows else None
+            conflicts: list[dict[str, Any]] = []
+            for row in superseded_rows:
+                conflict = _build_conflict_record(
+                    slot=slot_key,
+                    previous_fact_id=row["superseded_id"],
+                    previous_text=str(row.get("previous_text") or ""),
+                    previous_source=str(row.get("previous_source") or ""),
+                    previous_tool=str(row.get("previous_tool") or ""),
+                    new_fact_id=fact_id,
+                    new_text=fact_text,
+                    new_source=source,
+                    new_tool=tool,
+                )
+                if conflict is not None:
+                    conflicts.append(conflict)
 
             return {
                 "fact_id": fact_id,
@@ -259,6 +325,7 @@ class StrataStore:
                 "entity_key": entity_key,
                 "slot": slot_key,
                 "superseded_fact_id": superseded_id,
+                "conflicts": conflicts,
             }
 
         return self._worker.tx(_op)
@@ -370,17 +437,23 @@ class StrataStore:
             if not isinstance(raw_fact_slots, list):
                 raise ValueError(f"decisions[{idx}].fact_slots must be a list")
 
+            clean_fact_ids = [str(f).strip() for f in raw_fact_ids if f and str(f).strip()]
+            clean_fact_refs = [str(r).strip() for r in raw_fact_refs if r and str(r).strip()]
+            clean_fact_slots = [str(s).strip() for s in raw_fact_slots if s and str(s).strip()]
+            if not (clean_fact_ids or clean_fact_refs or clean_fact_slots):
+                raise ValueError(
+                    f"decisions[{idx}] must link to at least one fact via fact_ids, fact_refs, or fact_slots"
+                )
+
             dec_entity = str(raw.get("entity") or "").strip()
             normalized_decisions.append(
                 {
                     "summary": summary,
                     "at": dec_at,
                     "entity_key": dec_entity.lower() if dec_entity else None,
-                    "fact_ids": [str(f).strip() for f in raw_fact_ids if f and str(f).strip()],
-                    "fact_refs": [str(r).strip() for r in raw_fact_refs if r and str(r).strip()],
-                    "fact_slots": [
-                        str(s).strip() for s in raw_fact_slots if s and str(s).strip()
-                    ],
+                    "fact_ids": clean_fact_ids,
+                    "fact_refs": clean_fact_refs,
+                    "fact_slots": clean_fact_slots,
                 }
             )
 
@@ -391,6 +464,7 @@ class StrataStore:
             slot_to_latest_fact_id: dict[str, str] = {}
             entity_slot_to_latest_fact_id: dict[tuple[str, str], str] = {}
             fact_results: list[dict[str, Any]] = []
+            batch_conflicts: list[dict[str, Any]] = []
             superseded_count = 0
 
             for item in normalized_facts:
@@ -483,10 +557,16 @@ class StrataStore:
                         episode_cache[ep_key] = ep_id
                         created_episodes.add(ep_id)
 
+                fact_vec = embed_fact(
+                    entities=item["entity_name"],
+                    slot=item["slot"],
+                    text=item["text"],
+                )
                 conn.execute(
                     "MATCH (ep:Episode {id: $ep_id}), (ent:Entity {key: $entity_key}) "
                     "CREATE (new:Fact {"
                     "  id: $fact_id, slot: $slot, text: $text, "
+                    f"  embedding: vector($embedding, {EMBEDDING_DIM}, FLOAT32), "
                     "  validFrom: datetime($valid_from), validTo: null, "
                     "  recordedAt: datetime($recorded_at), closedAt: null, "
                     "  status: 'active'"
@@ -499,6 +579,7 @@ class StrataStore:
                         "fact_id": fact_id,
                         "slot": item["slot"],
                         "text": item["text"],
+                        "embedding": fact_vec,
                         "valid_from": item["valid_from"],
                         "recorded_at": item["recorded_at"],
                     },
@@ -509,11 +590,13 @@ class StrataStore:
                     "MATCH (old:Fact {slot: $slot})-[:ABOUT]->(:Entity {key: $entity_key}), "
                     "(new:Fact {id: $fact_id}) "
                     "WHERE old.id <> $fact_id AND old.closedAt IS NULL AND old.status = 'active' "
+                    "OPTIONAL MATCH (old)-[:FROM]->(old_ep:Episode) "
                     "SET old.validTo = datetime($valid_from), "
                     "    old.closedAt = datetime($recorded_at), "
                     "    old.status = 'superseded' "
                     "CREATE (new)-[:SUPERSEDES]->(old) "
-                    "RETURN old.id AS superseded_id",
+                    "RETURN old.id AS superseded_id, old.text AS previous_text, "
+                    "       old_ep.source AS previous_source, old_ep.tool AS previous_tool",
                     {
                         "slot": item["slot"],
                         "entity_key": item["entity_key"],
@@ -525,6 +608,20 @@ class StrataStore:
                 superseded_id = superseded_rows[0]["superseded_id"] if superseded_rows else None
                 if superseded_id is not None:
                     superseded_count += 1
+                for srow in superseded_rows:
+                    conflict = _build_conflict_record(
+                        slot=item["slot"],
+                        previous_fact_id=srow["superseded_id"],
+                        previous_text=str(srow.get("previous_text") or ""),
+                        previous_source=str(srow.get("previous_source") or ""),
+                        previous_tool=str(srow.get("previous_tool") or ""),
+                        new_fact_id=fact_id,
+                        new_text=item["text"],
+                        new_source=item["source"],
+                        new_tool=item["tool"],
+                    )
+                    if conflict is not None:
+                        batch_conflicts.append(conflict)
 
                 slot_to_latest_fact_id[item["slot"]] = fact_id
                 entity_slot_to_latest_fact_id[(item["entity_key"], item["slot"])] = fact_id
@@ -588,6 +685,10 @@ class StrataStore:
                         resolved_ids.append(active_slot[0]["id"])
 
                 unique_fact_ids = list(dict.fromkeys(resolved_ids))
+                if not unique_fact_ids:
+                    raise ValueError(
+                        f"Decision {dec['summary']!r} resolved to no facts; provide at least one fact_id, fact_ref, or fact_slot"
+                    )
                 matched_facts: list[dict[str, Any]] = []
                 if unique_fact_ids:
                     matched_facts = _rows(
@@ -633,12 +734,27 @@ class StrataStore:
             return {
                 "facts": fact_results,
                 "decisions": decision_results,
+                "conflicts": batch_conflicts,
                 "counts": {
                     "facts_created": len(fact_results),
                     "episodes_created": len(created_episodes),
                     "decisions_created": len(decision_results),
                     "superseded": superseded_count,
                 },
+            }
+
+        if not normalized_facts and not normalized_decisions:
+            return {
+                "facts": [],
+                "decisions": [],
+                "conflicts": [],
+                "counts": {
+                    "facts_created": 0,
+                    "episodes_created": 0,
+                    "decisions_created": 0,
+                    "superseded": 0,
+                },
+                "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2),
             }
 
         payload = self._worker.tx(_op)
@@ -656,7 +772,15 @@ class StrataStore:
         if not clean_summary:
             raise ValueError("summary must be non-empty")
 
-        unique_fact_ids = list(dict.fromkeys(fid.strip() for fid in fact_ids if fid and fid.strip()))
+        if not isinstance(fact_ids, list):
+            raise ValueError("fact_ids must be a non-empty list of fact IDs")
+        unique_fact_ids = list(
+            dict.fromkeys(
+                str(fid).strip() for fid in fact_ids if fid is not None and str(fid).strip()
+            )
+        )
+        if not unique_fact_ids:
+            raise ValueError("fact_ids must contain at least one non-empty fact ID")
         at_ts = normalize_ts(at) if at is not None else utc_now_iso()
         dec_id = f"dec_{uuid.uuid4().hex[:8]}"
 
@@ -707,16 +831,16 @@ class StrataStore:
 
     def recall_with_meta(
         self,
-        query: str = "",
+        query: str | None = "",
         entity: str | None = None,
         as_of: str | None = None,
         limit: int = 20,
     ) -> tuple[list[dict[str, Any]], str, str | None]:
-        """Recall matching facts along with the Cypher query used and normalized as_of."""
+        """Recall matching facts using Relate hybrid FULLTEXT + VECTOR SEARCH with RRF."""
         if limit < 1:
             raise ValueError("limit must be >= 1")
         as_of_ts = normalize_ts(as_of) if as_of is not None else None
-        q = query.strip()
+        q = (query or "").strip()
         ent_filter = entity.strip().lower() if entity and entity.strip() else None
 
         where_parts: list[str] = []
@@ -726,77 +850,112 @@ class StrataStore:
             where_parts.append("f.closedAt IS NULL AND f.status = 'active'")
         else:
             where_parts.append(
-                "f.recordedAt <= datetime($as_of) "
-                "AND (f.closedAt IS NULL OR f.closedAt > datetime($as_of)) "
-                "AND f.status <> 'quarantined'"
+                "f.recordedAt <= datetime($as_of)\n"
+                "  AND (f.closedAt IS NULL OR f.closedAt > datetime($as_of))\n"
+                "  AND f.status <> 'quarantined'"
             )
             params["as_of"] = as_of_ts
 
         if ent_filter is not None:
-            entity_match = "MATCH (f)-[:ABOUT]->(ef:Entity) "
             where_parts.append(
-                "(toLower(ef.key) = toLower($entity) OR toLower(ef.name) = toLower($entity))"
+                "EXISTS {\n"
+                "    (f)-[:ABOUT]->(ef:Entity)\n"
+                "    WHERE toLower(ef.key) = toLower($entity)\n"
+                "       OR toLower(ef.name) = toLower($entity)\n"
+                "  }"
             )
             params["entity"] = ent_filter
-        else:
-            entity_match = ""
 
-        exact_terms, stem_terms = _tokenize_query_parts(q) if q else ([], [])
-        terms = exact_terms + [s for s in stem_terms if s not in exact_terms]
-        use_multi_term = len(terms) > 1
-        q_filter_clause = ""
-        if q:
-            params["q"] = q
-            if use_multi_term:
-                params["terms"] = terms
-                params["limit"] = max(limit * 4, 40)
-                q_filter_clause = (
-                    "WHERE (toLower(f.text) CONTAINS toLower($q) "
-                    "OR toLower(f.slot) CONTAINS toLower($q) "
-                    "OR any(term IN $terms WHERE "
-                    "toLower(f.text) CONTAINS term "
-                    "OR toLower(f.slot) CONTAINS term "
-                    "OR any(a IN about WHERE toLower(coalesce(a.name, '')) CONTAINS term "
-                    "OR toLower(coalesce(a.key, '')) CONTAINS term))) "
-                )
-            else:
-                q_filter_clause = (
-                    "WHERE (toLower(f.text) CONTAINS toLower($q) "
-                    "OR toLower(f.slot) CONTAINS toLower($q) "
-                    "OR any(a IN about WHERE toLower(coalesce(a.name, '')) CONTAINS toLower($q) "
-                    "OR toLower(coalesce(a.key, '')) CONTAINS toLower($q))) "
-                )
+        where_clause = "\n  AND ".join(where_parts)
 
-        cypher = (
-            "MATCH (f:Fact) "
-            + entity_match
-            + "WHERE "
-            + " AND ".join(where_parts)
-            + " OPTIONAL MATCH (f)-[:ABOUT]->(e:Entity) "
-            + "WITH f, collect(DISTINCT {key: e.key, name: e.name, kind: e.kind}) AS about "
-            + q_filter_clause
-            + "OPTIONAL MATCH (f)-[:FROM]->(ep:Episode) "
-            + "OPTIONAL MATCH (f)-[:SUPERSEDES]->(prev:Fact) "
-            + "RETURN f.id AS id, f.slot AS slot, f.text AS text, f.status AS status, "
-            + "f.validFrom AS valid_from, f.validTo AS valid_to, "
-            + "f.recordedAt AS recorded_at, f.closedAt AS closed_at, "
-            + "about, "
-            + "ep.id AS ep_id, ep.session AS ep_session, ep.kind AS ep_kind, "
-            + "ep.tool AS ep_tool, ep.source AS ep_source, ep.at AS ep_at, ep.text AS ep_text, "
-            + "prev.id AS prev_id, prev.text AS prev_text "
-            + "ORDER BY f.recordedAt DESC LIMIT $limit"
+        projection_tail = (
+            "CALL (f) {\n"
+            "  OPTIONAL MATCH (f)-[:ABOUT]->(e:Entity)\n"
+            "  RETURN collect(DISTINCT {key: e.key, name: e.name, kind: e.kind}) AS about\n"
+            "}\n"
+            "CALL (f) {\n"
+            "  OPTIONAL MATCH (f)-[:FROM]->(ep:Episode)\n"
+            "  RETURN ep.id AS ep_id, ep.session AS ep_session, ep.kind AS ep_kind,\n"
+            "         ep.tool AS ep_tool, ep.source AS ep_source, ep.at AS ep_at,\n"
+            "         ep.text AS ep_text\n"
+            "  LIMIT 1\n"
+            "}\n"
+            "CALL (f) {\n"
+            "  OPTIONAL MATCH (f)-[:SUPERSEDES]->(prev:Fact)\n"
+            "  RETURN prev.id AS prev_id, prev.text AS prev_text\n"
+            "  LIMIT 1\n"
+            "}\n"
         )
+
+        if not q:
+            cypher = (
+                "MATCH (f:Fact)\n"
+                f"WHERE {where_clause}\n"
+                + projection_tail
+                + "RETURN f.id AS id, f.slot AS slot, f.text AS text, f.status AS status,\n"
+                "       f.validFrom AS valid_from, f.validTo AS valid_to,\n"
+                "       f.recordedAt AS recorded_at, f.closedAt AS closed_at,\n"
+                "       about, ep_id, ep_session, ep_kind, ep_tool, ep_source,\n"
+                "       ep_at, ep_text, prev_id, prev_text\n"
+                "ORDER BY f.recordedAt DESC\n"
+                "LIMIT $limit"
+            )
+        else:
+            ft_query = build_fulltext_query(q)
+            if not ft_query:
+                return [], "-- Empty search query tokens", as_of_ts
+            params["ft_q"] = ft_query
+            params["vec"] = embed_text(q)
+            params["vec_min"] = VECTOR_MIN_SCORE
+            params["k"] = max(limit * 5, 64)
+            cypher = (
+                "CALL () {\n"
+                "  MATCH (f:Fact)\n"
+                "  SEARCH f IN (FULLTEXT INDEX fact_text FOR $ft_q LIMIT $k) SCORE AS s\n"
+                "  WITH collect({f: f, s: s}) AS hits\n"
+                "  UNWIND range(0, size(hits) - 1) AS i\n"
+                "  RETURN hits[i].f AS f, 1.0 / (60.0 + i + 1) AS rrf,\n"
+                "         hits[i].s AS ft_s, 0.0 AS vec_s\n"
+                "  UNION ALL\n"
+                "  MATCH (e:Entity)\n"
+                "  SEARCH e IN (FULLTEXT INDEX entity_text FOR $ft_q LIMIT $k) SCORE AS s\n"
+                "  MATCH (f:Fact)-[:ABOUT]->(e)\n"
+                "  WITH collect(DISTINCT f) AS hits\n"
+                "  UNWIND range(0, size(hits) - 1) AS i\n"
+                "  RETURN hits[i] AS f, 0.85 / (60.0 + i + 1) AS rrf,\n"
+                "         0.5 AS ft_s, 0.0 AS vec_s\n"
+                "  UNION ALL\n"
+                "  MATCH (f:Fact)\n"
+                f"  SEARCH f IN (VECTOR INDEX fact_embedding FOR vector($vec, {EMBEDDING_DIM}, FLOAT32) LIMIT $k) SCORE AS s\n"
+                "  WHERE s >= $vec_min\n"
+                "  WITH collect({f: f, s: s}) AS hits\n"
+                "  UNWIND range(0, size(hits) - 1) AS i\n"
+                "  RETURN hits[i].f AS f, 1.0 / (60.0 + i + 1) AS rrf,\n"
+                "         0.0 AS ft_s, hits[i].s AS vec_s\n"
+                "}\n"
+                "WITH f, sum(rrf) AS score, max(ft_s) AS ft_score, max(vec_s) AS vec_score\n"
+                f"WHERE {where_clause}\n"
+                + projection_tail
+                + "RETURN f.id AS id, f.slot AS slot, f.text AS text, f.status AS status,\n"
+                "       f.validFrom AS valid_from, f.validTo AS valid_to,\n"
+                "       f.recordedAt AS recorded_at, f.closedAt AS closed_at,\n"
+                "       score, ft_score, vec_score,\n"
+                "       about, ep_id, ep_session, ep_kind, ep_tool, ep_source,\n"
+                "       ep_at, ep_text, prev_id, prev_text\n"
+                "ORDER BY score DESC, f.recordedAt DESC\n"
+                "LIMIT $limit"
+            )
 
         def _op(conn: Any) -> list[dict[str, Any]]:
             raw_rows = _rows(conn, cypher, params)
-            scored: list[tuple[float, int, dict[str, Any]]] = []
+            results: list[dict[str, Any]] = []
             seen_ids: set[str] = set()
-            q_lower = q.lower()
 
-            for idx, row in enumerate(raw_rows):
+            for row in raw_rows:
                 fid = row["id"]
                 if fid in seen_ids:
                     continue
+                seen_ids.add(fid)
 
                 about_list = [
                     {
@@ -807,8 +966,6 @@ class StrataStore:
                     for item in (row.get("about") or [])
                     if item and item.get("key") is not None
                 ]
-
-                seen_ids.add(fid)
                 from_episode = (
                     {
                         "id": row["ep_id"],
@@ -828,7 +985,7 @@ class StrataStore:
                     else None
                 )
 
-                fact_obj = {
+                fact_obj: dict[str, Any] = {
                     "id": fid,
                     "slot": row["slot"],
                     "text": row["text"],
@@ -841,39 +998,11 @@ class StrataStore:
                     "from_episode": from_episode,
                     "supersedes": supersedes,
                 }
+                if q and row.get("score") is not None:
+                    fact_obj["score"] = round(float(row["score"]), 6)
+                results.append(fact_obj)
 
-                score = 0.0
-                if q_lower:
-                    text_l = (row.get("text") or "").lower()
-                    slot_l = (row.get("slot") or "").lower()
-                    ent_l = " ".join(
-                        f"{a.get('name') or ''} {a.get('key') or ''}".lower() for a in about_list
-                    )
-                    if q_lower in text_l or q_lower in slot_l:
-                        score += 10.0
-                    if q_lower in ent_l:
-                        score += 6.0
-                    for term in exact_terms:
-                        if term in text_l:
-                            score += 4.0
-                        if term in slot_l:
-                            score += 3.5
-                        if term in ent_l:
-                            score += 2.5
-                    for stem in stem_terms:
-                        if stem in text_l:
-                            score += 1.0
-                        if stem in slot_l:
-                            score += 0.75
-                        if stem in ent_l:
-                            score += 0.5
-
-                scored.append((score, -idx, fact_obj))
-
-            if use_multi_term:
-                scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
-
-            return [item[2] for item in scored[:limit]]
+            return results[:limit]
 
         facts = self._worker.run(_op)
         return facts, cypher, as_of_ts
@@ -913,11 +1042,19 @@ class StrataStore:
                     "ORDER BY recorded_at DESC LIMIT 15",
                     {"ekeys": sorted(matched_entity_keys)},
                 )
-            counts_row = {
-                "facts_active": len(_rows(conn, "MATCH (f:Fact) WHERE f.status = 'active' RETURN f.id AS id")),
-                "facts_quarantined": len(_rows(conn, "MATCH (f:Fact) WHERE f.status = 'quarantined' RETURN f.id AS id")),
-                "decisions_ok": len(_rows(conn, "MATCH (d:Decision) WHERE d.status = 'ok' RETURN d.id AS id")),
-                "decisions_poisoned": len(_rows(conn, "MATCH (d:Decision) WHERE d.status = 'poisoned' RETURN d.id AS id")),
+            counts_rows = _rows(
+                conn,
+                "RETURN "
+                "COUNT { (f:Fact) WHERE f.status = 'active' } AS facts_active, "
+                "COUNT { (f:Fact) WHERE f.status = 'quarantined' } AS facts_quarantined, "
+                "COUNT { (d:Decision) WHERE d.status = 'ok' } AS decisions_ok, "
+                "COUNT { (d:Decision) WHERE d.status = 'poisoned' } AS decisions_poisoned",
+            )
+            counts_row = counts_rows[0] if counts_rows else {
+                "facts_active": 0,
+                "facts_quarantined": 0,
+                "decisions_ok": 0,
+                "decisions_poisoned": 0,
             }
             return decisions, peer_facts, counts_row
 
@@ -1004,7 +1141,7 @@ class StrataStore:
 
     def recall(
         self,
-        query: str = "",
+        query: str | None = "",
         entity: str | None = None,
         as_of: str | None = None,
         limit: int = 20,
@@ -1012,6 +1149,98 @@ class StrataStore:
         """Recall active (or historical as_of) facts with provenance and supersedes info."""
         facts, _, _ = self.recall_with_meta(query=query, entity=entity, as_of=as_of, limit=limit)
         return facts
+
+    def list_conflicts(
+        self,
+        entity: str | None = None,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """List open cross-source supersede conflicts on currently active slots."""
+        if limit < 1:
+            raise ValueError("limit must be >= 1")
+        ent_filter = entity.strip().lower() if entity and entity.strip() else None
+        params: dict[str, Any] = {"limit": limit}
+        ent_clause = ""
+        if ent_filter is not None:
+            params["entity"] = ent_filter
+            ent_clause = (
+                "  AND EXISTS {\n"
+                "    (f)-[:ABOUT]->(ef:Entity)\n"
+                "    WHERE toLower(ef.key) = toLower($entity)\n"
+                "       OR toLower(ef.name) = toLower($entity)\n"
+                "  }\n"
+            )
+
+        cypher = (
+            "MATCH (f:Fact)-[:SUPERSEDES]->(prev:Fact)\n"
+            "WHERE f.status = 'active' AND f.closedAt IS NULL\n"
+            "  AND prev.status = 'superseded'\n"
+            + ent_clause
+            + "MATCH (f)-[:FROM]->(new_ep:Episode)\n"
+            "MATCH (prev)-[:FROM]->(prev_ep:Episode)\n"
+            "WHERE toLower(coalesce(new_ep.source, '')) <> toLower(coalesce(prev_ep.source, ''))\n"
+            "   OR toLower(coalesce(new_ep.tool, '')) <> toLower(coalesce(prev_ep.tool, ''))\n"
+            "CALL (f) {\n"
+            "  OPTIONAL MATCH (f)-[:ABOUT]->(e:Entity)\n"
+            "  RETURN collect(DISTINCT e.name) AS entities\n"
+            "}\n"
+            "RETURN f.id AS new_fact_id, f.slot AS slot, f.text AS new_text,\n"
+            "       f.recordedAt AS detected_at,\n"
+            "       new_ep.id AS new_episode_id, new_ep.source AS new_source,\n"
+            "       new_ep.tool AS new_tool,\n"
+            "       prev.id AS previous_fact_id, prev.text AS previous_text,\n"
+            "       prev_ep.id AS previous_episode_id, prev_ep.source AS previous_source,\n"
+            "       prev_ep.tool AS previous_tool,\n"
+            "       entities,\n"
+            "       COUNT { (d:Decision)-[:BASED_ON]->(f) } AS dependent_decisions\n"
+            "ORDER BY f.recordedAt DESC\n"
+            "LIMIT $limit"
+        )
+
+        def _op(conn: Any) -> list[dict[str, Any]]:
+            rows = _rows(conn, cypher, params)
+            items: list[dict[str, Any]] = []
+            for row in rows:
+                prev_src = str(row.get("previous_source") or "")
+                prev_tl = str(row.get("previous_tool") or "")
+                new_src = str(row.get("new_source") or "")
+                new_tl = str(row.get("new_tool") or "")
+                prev_txt = str(row.get("previous_text") or "")
+                new_txt = str(row.get("new_text") or "")
+                if prev_txt.strip() == new_txt.strip():
+                    continue
+                items.append(
+                    {
+                        "slot": row["slot"],
+                        "entities": [e for e in (row.get("entities") or []) if e],
+                        "previous_fact_id": row["previous_fact_id"],
+                        "previous_text": prev_txt,
+                        "previous_source": prev_src,
+                        "previous_tool": prev_tl,
+                        "previous_episode_id": row["previous_episode_id"],
+                        "new_fact_id": row["new_fact_id"],
+                        "new_text": new_txt,
+                        "new_source": new_src,
+                        "new_tool": new_tl,
+                        "new_episode_id": row["new_episode_id"],
+                        "detected_at": _iso(row.get("detected_at")),
+                        "dependent_decisions": int(row.get("dependent_decisions") or 0),
+                        "suggestion": (
+                            f"Conflicting sources on `{row['slot']}`: "
+                            f"{prev_src or 'unknown'} ({prev_tl or 'unknown'}) says \"{prev_txt}\"; "
+                            f"{new_src or 'unknown'} ({new_tl or 'unknown'}) says \"{new_txt}\". "
+                            "Ask the user which source to trust before calling strata_quarantine."
+                        ),
+                    }
+                )
+            return items
+
+        conflicts = self._worker.run(_op)
+        return {
+            "conflicts": conflicts,
+            "count": len(conflicts),
+            "cypher_used": cypher,
+        }
 
     def graph_as_of(self, at: str | None = None, mode: str = "belief") -> dict[str, Any]:
         """Return the bitemporal graph snapshot at `at` in `belief` or `truth` mode."""
@@ -1664,11 +1893,25 @@ class StrataStore:
             else:
                 root_episode = _format_episode(ep_rows[0])
 
-            # Forward blast radius from root_episode.
+            # Forward blast radius from root_episode using quantified paths and subqueries.
             blast_facts: list[dict[str, Any]] = []
             blast_decisions: list[dict[str, Any]] = []
+            downstream_facts: list[dict[str, Any]] = []
+            downstream_decisions: list[dict[str, Any]] = []
             highlighted_edges: list[dict[str, str]] = []
             seen_edge_keys: set[tuple[str, str, str]] = set()
+            blast_radius: dict[str, Any] = {
+                "hop_0_episode": 1 if root_episode is not None else 0,
+                "hop_1_facts": 0,
+                "hop_2_decisions": 0,
+                "hop_2_superseded_facts": 0,
+                "hop_3_downstream_facts": 0,
+                "hop_3_downstream_decisions": 0,
+                "affected_entities": 0,
+                "affected_entity_names": [],
+                "has_quarantined_facts": False,
+                "total_affected_nodes": 0,
+            }
 
             def _add_edge(src: str, dst: str, etype: str) -> None:
                 key = (src, dst, etype)
@@ -1705,23 +1948,101 @@ class StrataStore:
                     if r["id"] not in seen_decs:
                         seen_decs.add(r["id"])
                         blast_decisions.append(_format_decision(r))
+
+                # Downstream facts that superseded facts from this episode (quantified path).
+                ds_fact_rows = _rows(
+                    conn,
+                    "MATCH p = (newer:Fact)-[:SUPERSEDES]->{1,}(f:Fact)-[:FROM]->(ep:Episode {id: $ep_id}) "
+                    "RETURN DISTINCT newer.id AS id, newer.slot AS slot, newer.text AS text, "
+                    "newer.status AS status, newer.validFrom AS valid_from, newer.validTo AS valid_to, "
+                    "newer.recordedAt AS recorded_at, newer.closedAt AS closed_at, "
+                    "f.id AS origin_id, min(length(p)) AS hops "
+                    "ORDER BY hops ASC, newer.recordedAt ASC",
+                    {"ep_id": root_episode["id"]},
+                )
+                seen_ds_facts: set[str] = set()
+                for r in ds_fact_rows:
+                    if r["hops"] == 1:
+                        _add_edge(r["id"], r["origin_id"], "SUPERSEDES")
+                    if r["id"] not in seen_ds_facts:
+                        seen_ds_facts.add(r["id"])
+                        ds_item = _format_fact(r)
+                        ds_item["hops"] = int(r["hops"])
+                        downstream_facts.append(ds_item)
+
+                # Downstream decisions based on those newer facts.
+                ds_dec_rows = _rows(
+                    conn,
+                    "MATCH (d2:Decision)-[:BASED_ON]->(newer:Fact)-[:SUPERSEDES]->{1,}(f:Fact)-[:FROM]->(ep:Episode {id: $ep_id}) "
+                    "RETURN DISTINCT d2.id AS id, d2.summary AS summary, d2.at AS at, "
+                    "d2.status AS status, newer.id AS fid "
+                    "ORDER BY d2.at ASC",
+                    {"ep_id": root_episode["id"]},
+                )
+                seen_ds_decs: set[str] = set()
+                for r in ds_dec_rows:
+                    _add_edge(r["id"], r["fid"], "BASED_ON")
+                    if r["id"] not in seen_ds_decs:
+                        seen_ds_decs.add(r["id"])
+                        downstream_decisions.append(_format_decision(r))
+
+                # Hop-by-hop blast radius summary via COUNT{}, EXISTS{}, COLLECT{}, and quantified paths.
+                radius_rows = _rows(
+                    conn,
+                    "MATCH (ep:Episode {id: $ep_id}) "
+                    "RETURN "
+                    "COUNT { (f:Fact)-[:FROM]->(ep) } AS hop_1_facts, "
+                    "COUNT { MATCH (d:Decision)-[:BASED_ON]->(f:Fact)-[:FROM]->(ep) RETURN DISTINCT d } AS hop_2_decisions, "
+                    "COUNT { MATCH (f:Fact)-[:FROM]->(ep) MATCH (f)-[:SUPERSEDES]->{1,}(old:Fact) RETURN DISTINCT old } AS hop_2_superseded_facts, "
+                    "COUNT { MATCH (newer:Fact)-[:SUPERSEDES]->{1,}(f:Fact)-[:FROM]->(ep) RETURN DISTINCT newer } AS hop_3_downstream_facts, "
+                    "COUNT { MATCH (d2:Decision)-[:BASED_ON]->(newer:Fact)-[:SUPERSEDES]->{1,}(f:Fact)-[:FROM]->(ep) RETURN DISTINCT d2 } AS hop_3_downstream_decisions, "
+                    "COUNT { MATCH (f:Fact)-[:FROM]->(ep) MATCH (f)-[:ABOUT]->(e:Entity) RETURN DISTINCT e } AS affected_entities, "
+                    "EXISTS { (f:Fact)-[:FROM]->(ep) WHERE f.status = 'quarantined' } AS has_quarantined_facts, "
+                    "COLLECT { MATCH (f:Fact)-[:FROM]->(ep) MATCH (f)-[:ABOUT]->(e:Entity) RETURN DISTINCT e.name } AS entity_names",
+                    {"ep_id": root_episode["id"]},
+                )
+                if radius_rows:
+                    rr = radius_rows[0]
+                    hop_1 = int(rr["hop_1_facts"] or 0)
+                    hop_2_dec = int(rr["hop_2_decisions"] or 0)
+                    hop_2_sup = int(rr["hop_2_superseded_facts"] or 0)
+                    hop_3_f = int(rr["hop_3_downstream_facts"] or 0)
+                    hop_3_d = int(rr["hop_3_downstream_decisions"] or 0)
+                    blast_radius = {
+                        "hop_0_episode": 1,
+                        "hop_1_facts": hop_1,
+                        "hop_2_decisions": hop_2_dec,
+                        "hop_2_superseded_facts": hop_2_sup,
+                        "hop_3_downstream_facts": hop_3_f,
+                        "hop_3_downstream_decisions": hop_3_d,
+                        "affected_entities": int(rr["affected_entities"] or 0),
+                        "affected_entity_names": sorted(
+                            str(n) for n in (rr.get("entity_names") or []) if n
+                        ),
+                        "has_quarantined_facts": bool(rr.get("has_quarantined_facts")),
+                        "total_affected_nodes": 1 + hop_1 + hop_2_dec + hop_3_f + hop_3_d,
+                    }
             elif target_kind == "Decision":
                 blast_decisions = [_format_decision(dec_rows[0])]
+                blast_radius["hop_2_decisions"] = 1
+                blast_radius["total_affected_nodes"] = 1
             elif target_kind == "Fact":
                 blast_facts = [_format_fact(fact_rows[0])]
+                blast_radius["hop_1_facts"] = 1
+                blast_radius["total_affected_nodes"] = 1
 
             # Ensure the queried Decision itself is always present if target_kind == "Decision".
             if target_kind == "Decision" and not any(d["id"] == target for d in blast_decisions):
                 blast_decisions.insert(0, _format_decision(dec_rows[0]))
 
-            # Supersedes chain (newest -> oldest) across all traced primary facts.
+            # Supersedes version chain (newest -> oldest) via quantified path pattern.
             supersedes_chain: list[dict[str, Any]] = []
             seen_chain: set[str] = set()
             chain_seeds = primary_fact_ids
             for seed_fid in chain_seeds:
                 chain_rows = _rows(
                     conn,
-                    "MATCH p = (f:Fact {id: $fid})-[:SUPERSEDES*0..10]->(old:Fact) "
+                    "MATCH p = (f:Fact {id: $fid})-[:SUPERSEDES]->{0,10}(old:Fact) "
                     "RETURN old.id AS id, old.slot AS slot, old.text AS text, old.status AS status, "
                     "old.validFrom AS valid_from, old.validTo AS valid_to, "
                     "old.recordedAt AS recorded_at, old.closedAt AS closed_at, "
@@ -1745,6 +2066,8 @@ class StrataStore:
                 *([] if root_episode is None else [root_episode["id"]]),
                 *[f["id"] for f in blast_facts],
                 *[d["id"] for d in blast_decisions],
+                *[f["id"] for f in downstream_facts],
+                *[d["id"] for d in downstream_decisions],
                 *[f["id"] for f in supersedes_chain],
             ]:
                 if candidate not in highlighted_nodes:
@@ -1773,18 +2096,30 @@ class StrataStore:
                 )
             if root_episode is not None:
                 executed_queries.append(
-                    "// 2. Forward blast radius from root Episode\n"
-                    "MATCH (f:Fact)-[:FROM]->(ep:Episode {id: $ep_id})\n"
-                    "RETURN f.id, f.slot, f.status, f.recordedAt\n"
-                    "ORDER BY f.recordedAt ASC;\n\n"
-                    "MATCH (d:Decision)-[:BASED_ON]->(f:Fact)-[:FROM]->(ep:Episode {id: $ep_id})\n"
-                    "RETURN d.id, d.summary, d.at, d.status, f.id\n"
-                    "ORDER BY d.at ASC;"
+                    "// 2. Hop-by-hop blast radius (COUNT{}, EXISTS{}, COLLECT{}, QPP)\n"
+                    "MATCH (ep:Episode {id: $ep_id})\n"
+                    "RETURN\n"
+                    "  COUNT { (f:Fact)-[:FROM]->(ep) } AS hop_1_facts,\n"
+                    "  COUNT { MATCH (d:Decision)-[:BASED_ON]->(f)-[:FROM]->(ep)\n"
+                    "          RETURN DISTINCT d } AS hop_2_decisions,\n"
+                    "  COUNT { MATCH (f)-[:FROM]->(ep)\n"
+                    "          MATCH (f)-[:SUPERSEDES]->{1,}(old:Fact)\n"
+                    "          RETURN DISTINCT old } AS hop_2_superseded_facts,\n"
+                    "  COUNT { MATCH (n:Fact)-[:SUPERSEDES]->{1,}(f)-[:FROM]->(ep)\n"
+                    "          RETURN DISTINCT n } AS hop_3_downstream_facts,\n"
+                    "  COUNT { MATCH (d2:Decision)-[:BASED_ON]->(n)\n"
+                    "          MATCH (n)-[:SUPERSEDES]->{1,}(f)-[:FROM]->(ep)\n"
+                    "          RETURN DISTINCT d2 } AS hop_3_downstream_decisions,\n"
+                    "  EXISTS { (f:Fact)-[:FROM]->(ep)\n"
+                    "           WHERE f.status = 'quarantined' } AS has_quarantined,\n"
+                    "  COLLECT { MATCH (f)-[:FROM]->(ep)\n"
+                    "            MATCH (f)-[:ABOUT]->(e:Entity)\n"
+                    "            RETURN DISTINCT e.name } AS entity_names;"
                 )
             if chain_seeds:
                 executed_queries.append(
-                    "// 3. Supersedes version chain (newest -> oldest)\n"
-                    "MATCH p = (f:Fact {id: $fid})-[:SUPERSEDES*0..10]->(old:Fact)\n"
+                    "// 3. Supersedes version chain via quantified path pattern\n"
+                    "MATCH p = (f:Fact {id: $fid})-[:SUPERSEDES]->{0,10}(old:Fact)\n"
                     "RETURN old.id, old.slot, old.status, length(p) AS hops\n"
                     "ORDER BY hops ASC;"
                 )
@@ -1796,7 +2131,10 @@ class StrataStore:
                 "root_episode": root_episode,
                 "facts": blast_facts,
                 "decisions": blast_decisions,
+                "downstream_facts": downstream_facts,
+                "downstream_decisions": downstream_decisions,
                 "supersedes_chain": supersedes_chain,
+                "blast_radius": blast_radius,
                 "highlighted_node_ids": highlighted_nodes,
                 "highlighted_edge_pairs": highlighted_edges,
                 "cypher_used": cypher_used,
@@ -1822,16 +2160,24 @@ class StrataStore:
         now_ts = utc_now_iso()
         rev_id = f"rev_{uuid.uuid4().hex[:8]}"
         cypher_used = (
-            "-- Executed Relate Cypher (atomic quarantine & rollback transaction)\n"
-            "CREATE (r:Review {id: $rev_id, by: $by, at: datetime($now), reason: $reason});\n"
+            "// Atomic Relate quarantine & rollback transaction\n"
+            "MATCH (ep:Episode {id: $ep_id})\n"
+            "WHERE EXISTS { (f:Fact)-[:FROM]->(ep) WHERE f.status <> 'quarantined' }\n"
+            "CREATE (r:Review {id: $rev_id, by: $by, at: datetime($now), reason: $reason});\n\n"
             "MATCH (r:Review {id: $rev_id}), (f:Fact)-[:FROM]->(ep:Episode {id: $ep_id})\n"
             "WHERE f.status <> 'quarantined'\n"
             "MERGE (r)-[:REJECTS]->(f)\n"
-            "SET f.status = 'quarantined', f.closedAt = coalesce(f.closedAt, datetime($now));\n"
+            "SET f.status = 'quarantined', f.closedAt = coalesce(f.closedAt, datetime($now));\n\n"
             "MATCH (d:Decision)-[:BASED_ON]->(f:Fact)-[:FROM]->(ep:Episode {id: $ep_id})\n"
-            "SET d.status = 'poisoned';\n"
-            "MATCH p = (f:Fact {id: $fid})-[:SUPERSEDES*1..10]->(prev:Fact)\n"
+            "WHERE d.status <> 'poisoned'\n"
+            "SET d.status = 'poisoned';\n\n"
+            "MATCH p = (f:Fact {id: $fid})-[:SUPERSEDES]->{1,}(prev:Fact)\n"
             "WHERE prev.status <> 'quarantined'\n"
+            "  AND NOT EXISTS {\n"
+            "    (a:Fact {slot: $slot})-[:ABOUT]->(:Entity {key: $entity_key})\n"
+            "    WHERE a.status = 'active' AND a.closedAt IS NULL\n"
+            "  }\n"
+            "WITH prev, length(p) AS hops ORDER BY hops ASC LIMIT 1\n"
             "SET prev.status = 'active', prev.closedAt = null, prev.validTo = null;"
         )
 
@@ -1853,15 +2199,14 @@ class StrataStore:
                     raise LookupError(f"Episode or Fact not found: {target}")
                 episode_id = fact_ep[0]["ep_id"]
 
-            # Idempotency check: if every fact from this Episode is already quarantined, skip creating a duplicate Review.
-            pending_facts = _rows(
+            # Idempotency check via EXISTS{}: skip creating duplicate Reviews when already quarantined.
+            pending_check = _rows(
                 conn,
-                "MATCH (f:Fact)-[:FROM]->(ep:Episode {id: $ep_id}) "
-                "WHERE f.status <> 'quarantined' "
-                "RETURN f.id AS fact_id",
+                "MATCH (ep:Episode {id: $ep_id}) "
+                "RETURN EXISTS { (f:Fact)-[:FROM]->(ep) WHERE f.status <> 'quarantined' } AS has_pending",
                 {"ep_id": episode_id},
             )
-            if not pending_facts:
+            if not pending_check or not pending_check[0].get("has_pending"):
                 existing_rev = _rows(
                     conn,
                     "MATCH (r:Review)-[:REJECTS]->(f:Fact)-[:FROM]->(ep:Episode {id: $ep_id}) "
@@ -1918,35 +2263,34 @@ class StrataStore:
                     continue
                 seen_slots.add(slot_scope)
 
+                # Walk quantified SUPERSEDES path to restore the nearest non-quarantined predecessor
+                # only when no other active fact remains in the same (entity, slot).
                 if entity_key:
-                    active_in_slot = _rows(
+                    prev_rows = _rows(
                         conn,
-                        "MATCH (a:Fact {slot: $slot})-[:ABOUT]->(:Entity {key: $entity_key}) "
-                        "WHERE a.status = 'active' AND a.closedAt IS NULL "
-                        "RETURN a.id AS id LIMIT 1",
-                        {"slot": slot, "entity_key": entity_key},
+                        "MATCH p = (f:Fact {id: $fid})-[:SUPERSEDES]->{1,}(prev:Fact) "
+                        "WHERE prev.status <> 'quarantined' "
+                        "  AND NOT EXISTS { "
+                        "    (a:Fact {slot: $slot})-[:ABOUT]->(:Entity {key: $entity_key}) "
+                        "    WHERE a.status = 'active' AND a.closedAt IS NULL "
+                        "  } "
+                        "RETURN prev.id AS id, length(p) AS hops "
+                        "ORDER BY hops ASC LIMIT 1",
+                        {"fid": fid, "slot": slot, "entity_key": entity_key},
                     )
                 else:
-                    active_in_slot = _rows(
+                    prev_rows = _rows(
                         conn,
-                        "MATCH (a:Fact {slot: $slot}) "
-                        "WHERE a.status = 'active' AND a.closedAt IS NULL "
-                        "RETURN a.id AS id LIMIT 1",
-                        {"slot": slot},
+                        "MATCH p = (f:Fact {id: $fid})-[:SUPERSEDES]->{1,}(prev:Fact) "
+                        "WHERE prev.status <> 'quarantined' "
+                        "  AND NOT EXISTS { "
+                        "    (a:Fact {slot: $slot}) "
+                        "    WHERE a.status = 'active' AND a.closedAt IS NULL "
+                        "  } "
+                        "RETURN prev.id AS id, length(p) AS hops "
+                        "ORDER BY hops ASC LIMIT 1",
+                        {"fid": fid, "slot": slot},
                     )
-                if active_in_slot:
-                    continue
-
-                # Walk SUPERSEDES from any quarantined fact in this (entity, slot) to find the nearest
-                # non-quarantined predecessor while preserving the single-active-slot invariant.
-                prev_rows = _rows(
-                    conn,
-                    "MATCH p = (f:Fact {id: $fid})-[:SUPERSEDES*1..10]->(prev:Fact) "
-                    "WHERE prev.status <> 'quarantined' "
-                    "RETURN prev.id AS id, length(p) AS hops "
-                    "ORDER BY hops ASC LIMIT 1",
-                    {"fid": fid},
-                )
                 if prev_rows:
                     prev_id = prev_rows[0]["id"]
                     conn.execute(
