@@ -22,7 +22,7 @@ function hub(on: readonly string[]) {
 }
 
 export function AgentsSection() {
-  const [on, setOn] = useState<Record<string, boolean>>({ 'Claude Code': true, Cursor: true, Codex: true });
+  const [on, setOn] = useState<Record<string, boolean>>({ 'Claude Code': true, Codex: true, 'Factory Droid': true });
   const connected = AGENTS.filter((a) => on[a]);
 
   return (

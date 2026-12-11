@@ -1,27 +1,21 @@
 import claudecode from '../logos/claudecode.svg?raw';
 import claudecodeColor from '../logos/claudecode-color.svg?raw';
 import cursor from '../logos/cursor.svg?raw';
-import windsurf from '../logos/windsurf.svg?raw';
 import codex from '../logos/codex.svg?raw';
 import codexColor from '../logos/codex-color.svg?raw';
-import geminicli from '../logos/geminicli.svg?raw';
-import geminicliColor from '../logos/geminicli-color.svg?raw';
-import antigravity from '../logos/antigravity.svg?raw';
-import antigravityColor from '../logos/antigravity-color.svg?raw';
+import factorydroid from '../logos/factorydroid.svg?raw';
 
 export const AGENT_LOGOS = {
   'Claude Code': { mono: claudecode, color: claudecodeColor },
-  Cursor: { mono: cursor, color: null },
-  Windsurf: { mono: windsurf, color: null },
   Codex: { mono: codex, color: codexColor },
-  'Gemini CLI': { mono: geminicli, color: geminicliColor },
-  Antigravity: { mono: antigravity, color: antigravityColor },
+  'Factory Droid': { mono: factorydroid, color: null },
+  Cursor: { mono: cursor, color: null },
 } as const;
 
 export type AgentName = keyof typeof AGENT_LOGOS;
 export const AGENT_NAMES = Object.keys(AGENT_LOGOS) as AgentName[];
 
-// SVG strings are bundled local assets from @lobehub/icons-static-svg (MIT), not user input.
+// SVG strings are bundled local assets, not user input: @lobehub/icons-static-svg (MIT), plus the Factory mark from factory.ai.
 export function AgentLogo({ name, size = 16, color = false, hoverColor = false }: { name: AgentName; size?: number; color?: boolean; hoverColor?: boolean }) {
   const logo = AGENT_LOGOS[name];
   return (

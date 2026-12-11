@@ -106,3 +106,76 @@
   .tx-switch[data-on="true"]::after { transform: translateX(12px); }
   .reveal-ready .reveal { opacity: 1; transform: none; }
 }
+
+/* Footer: outlined giant wordmark; the hairline stays thin at any width. */
+.footer-logo path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.25px;
+  vector-effect: non-scaling-stroke;
+}
+.footer-logo #strata-mark path:first-child {
+  fill: var(--accent);
+  stroke: var(--accent);
+}
+
+/* Hero "how it works" demo */
+@keyframes hiw-progress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+.hiw-bar { transform-origin: left; animation: hiw-progress linear both; }
+.hiw-bar[data-paused="true"] { animation-play-state: paused; }
+
+.hiw-term { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Screenshots differ in height; the frame is fixed so steps never shift the layout. */
+.hiw-shot { aspect-ratio: 1360 / 1140; }
+.hiw-shot[data-theme-shot="dark"] { background: rgb(20 20 18); }
+.hiw-shot[data-theme-shot="light"] { background: #fff; }
+.hiw-shot-img {
+  position: absolute;
+  inset: 0 0 auto 0;
+  width: 100%;
+  height: auto;
+  opacity: 0;
+  transition: opacity 320ms ease;
+  -webkit-mask-image: linear-gradient(to bottom, #000 94%, transparent);
+  mask-image: linear-gradient(to bottom, #000 94%, transparent);
+}
+.hiw-shot-img[data-on="true"] { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .hiw-bar { animation: none; transform: none; }
+  .hiw-shot-img { transition: none; }
+}
+
+/* Hero rotating phrase */
+@keyframes hero-rotor-in {
+  from { opacity: 0; filter: blur(6px); transform: translateY(0.35em); }
+  to { opacity: 1; filter: blur(0); transform: translateY(0); }
+}
+.hero-rotor {
+  display: inline-block;
+  vertical-align: bottom;
+  overflow: hidden;
+  white-space: nowrap;
+  transition: width 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.hero-rotor-word {
+  display: inline-block;
+  animation: hero-rotor-in 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.hero-rotor-sizers {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+  left: -9999px;
+  top: 0;
+}
+.hero-rotor-sizers > span { display: inline-block; }
+@media (prefers-reduced-motion: reduce) {
+  .hero-rotor { transition: none; }
+  .hero-rotor-word { animation: none; }
+}
