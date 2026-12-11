@@ -1171,3 +1171,29 @@ def test_cli_serve_port_in_use_fails_cleanly(tmp_path: Path) -> None:
         assert "serving" not in res.output.lower()
     finally:
         blocker.close()
+
+def test_cli_pretty_shows_conflict_and_trace_statuses(tmp_path: Path) -> None:
+    runner = CliRunner()
+    db = str(tmp_path / "pretty.rl")
+    base = ["remember", "--db", db, "--entity", "PaymentService", "--slot", "paymentservice/auth_mode", "--pretty"]
+
+    r1 = runner.invoke(cli_app, [*base, "--text", "OAuth2 required", "--tool", "Read", "--source", "docs/auth.md"])
+    assert r1.exit_code == 0, r1.output
+    assert "Conflict" not in r1.output
+
+    r2 = runner.invoke(cli_app, [*base, "--text", "Legacy v1 key", "--tool", "FetchUrl", "--source", "https://oldblog.dev"])
+    assert r2.exit_code == 0, r2.output
+    assert "Conflict on" in r2.output
+    assert "docs/auth.md said: OAuth2 required" in r2.output
+    assert "https://oldblog.dev says: Legacy v1 key" in r2.output
+
+    recall = json.loads(runner.invoke(cli_app, ["recall", "--db", db, "--json"]).output)
+    fact = recall["facts"][0]
+    dec = runner.invoke(cli_app, ["decision", "--db", db, "--summary", "Use key [v1]", "--fact-id", fact["id"], "--json"])
+    assert dec.exit_code == 0, dec.output
+
+    tr = runner.invoke(cli_app, ["trace", fact["from_episode"]["id"], "--db", db, "--pretty"])
+    assert tr.exit_code == 0, tr.output
+    assert "[active] paymentservice/auth_mode: Legacy v1 key" in tr.output
+    assert "[ok] Use key [v1]" in tr.output
+    assert "[superseded]" in tr.output

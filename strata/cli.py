@@ -15,6 +15,7 @@ import webbrowser
 
 from rich import box
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 import typer
 import uvicorn
@@ -466,20 +467,31 @@ def _render_trace_pretty(data: dict[str, Any]) -> None:
     facts = data.get("facts") or []
     console.print(f"  [dim]Memories from this source ({len(facts)}):[/dim]")
     for f in facts:
-        console.print(f"    - [{f.get('status')}] {f.get('slot')}: {f.get('text')}")
+        console.print(escape(f"    - [{f.get('status')}] {f.get('slot')}: {f.get('text')}"))
 
     decisions = data.get("decisions") or []
     console.print(f"  [dim]Affected code decisions ({len(decisions)}):[/dim]")
     if not decisions:
         console.print("    [dim]none[/dim]")
     for d in decisions:
-        console.print(f"    - [{d.get('status')}] {d.get('summary')}")
+        console.print(escape(f"    - [{d.get('status')}] {d.get('summary')}"))
 
     chain = data.get("supersedes_chain") or []
     if len(chain) > 1:
         console.print(f"  [dim]Version history ({len(chain)}):[/dim]")
         for f in chain:
-            console.print(f"    - [{f.get('status')}] {f.get('recorded_at')}  {f.get('text')}")
+            console.print(escape(f"    - [{f.get('status')}] {f.get('recorded_at')}  {f.get('text')}"))
+
+
+def _render_conflicts_pretty(conflicts: list[dict[str, Any]]) -> None:
+    console = _console()
+    for c in conflicts:
+        console.print(
+            f"[yellow]! Conflict on[/yellow] [bold]{escape(str(c.get('slot')))}[/bold]\n"
+            f"    {escape(str(c.get('previous_source')))} said: {escape(str(c.get('previous_text')))}\n"
+            f"    {escape(str(c.get('new_source')))} says: {escape(str(c.get('new_text')))}\n"
+            "    [dim]Ask the user which source to trust before blocking either one.[/dim]"
+        )
 
 
 def _render_batch_pretty(data: dict[str, Any]) -> None:
@@ -491,6 +503,7 @@ def _render_batch_pretty(data: dict[str, Any]) -> None:
         f"[dim]({counts.get('episodes_created', 0)} sources, "
         f"{counts.get('superseded', 0)} superseded, {data.get('elapsed_ms', 0)} ms)[/dim]"
     )
+    _render_conflicts_pretty(data.get("conflicts") or [])
 
 
 def _bind_server_socket(host: str, port: int) -> socket.socket:
@@ -920,6 +933,7 @@ def remember_cmd(
                 else ""
             )
             _console().print(f"[green]✓[/green] Saved [bold]{result['slot']}[/bold]{suffix}")
+            _render_conflicts_pretty(result.get("conflicts") or [])
         else:
             _emit_json(result)
     except StorageLockedError as exc:
