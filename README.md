@@ -19,6 +19,7 @@ A single-file bitemporal memory graph and time-travel debugger for coding agents
 </p>
 
 <p align="center">
+  <a href="https://strata-gamma-ten.vercel.app/#playground"><b>Try it live in your browser</b></a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#what-it-does">What it does</a> ·
   <a href="#how-it-uses-relate">How it uses Relate</a> ·
@@ -39,7 +40,9 @@ strata install   # creates ./strata.rl, registers the MCP server for your coding
 strata           # opens the debugger at http://127.0.0.1:8765
 ```
 
-Or explore the bundled incident without touching a project: `strata --db ./demo/strata.rl` from a clone of this repo.
+No install needed to try it: the [live playground](https://strata-gamma-ten.vercel.app/#playground) runs the same Cypher on Relate's WebAssembly engine in your browser.
+
+Or explore the bundled incident locally without touching a project: `strata --db ./demo/strata.rl` from a clone of this repo.
 
 ## What it does
 
