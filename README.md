@@ -1,6 +1,75 @@
-# Strata
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dhruvil-codes/strata/main/assets/strata-wordmark-dark.svg">
+    <img alt="Strata" src="https://raw.githubusercontent.com/dhruvil-codes/strata/main/assets/strata-wordmark.svg" width="260">
+  </picture>
+</p>
 
-A single-file bitemporal memory graph and time-travel debugger for coding agents, built on Relate by Neo4j.
+<p align="center"><b>Your coding agent's memory, with an undo.</b><br>
+A single-file bitemporal memory graph and time-travel debugger for coding agents, built on Relate by Neo4j.</p>
+
+<p align="center">
+  <a href="https://github.com/dhruvil-codes/strata/actions/workflows/ci.yml"><img alt="Tests" src="https://github.com/dhruvil-codes/strata/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://pypi.org/project/strata-graph/"><img alt="PyPI" src="https://img.shields.io/pypi/v/strata-graph?label=pypi&color=FFD400&labelColor=111111"></a>
+  <img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13-111111?labelColor=111111&color=3776AB">
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-111111?labelColor=111111&color=2EA44F"></a>
+  <img alt="Built on Relate" src="https://img.shields.io/badge/built%20on-Relate%201.6-111111?labelColor=111111&color=018BFF">
+  <img alt="MCP: 8 tools" src="https://img.shields.io/badge/MCP-8%20tools-111111?labelColor=111111&color=8A63D2">
+  <a href="#benchmark"><img alt="Benchmark: 40/40 restored" src="https://img.shields.io/badge/benchmark-40%2F40%20restored-111111?labelColor=111111&color=FFD400"></a>
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#what-it-does">What it does</a> ·
+  <a href="#how-it-uses-relate">How it uses Relate</a> ·
+  <a href="#benchmark">Benchmark</a> ·
+  <a href="https://pypi.org/project/strata-graph/">PyPI</a>
+</p>
+
+<p align="center">
+  <img alt="Strata landing page: the four-step walkthrough built from the real debugger" src="https://raw.githubusercontent.com/dhruvil-codes/strata/main/docs/images/hero.webp" width="900">
+</p>
+
+## Quick start
+
+```bash
+pip install strata-graph
+cd your-project
+strata install   # creates ./strata.rl, registers the MCP server for your coding agents
+strata           # opens the debugger at http://127.0.0.1:8765
+```
+
+Or explore the bundled incident without touching a project: `strata --db ./demo/strata.rl` from a clone of this repo.
+
+## What it does
+
+A coding agent reads a stale 2023 blog post, saves "checkout uses a static API key", and writes two code changes on top of it. Strata lets you see that, find where it came from, and undo it.
+
+| | Step | What happens |
+|---|---|---|
+| 1 | **Remember** | Every fact the agent saves records the tool, the exact file, URL or command it came from, and when it was learned. A newer fact on the same slot replaces the old one without deleting it. |
+| 2 | **Recall** | The agent asks in plain words (typos are fine). Strata answers with hybrid full-text + vector search in Relate, as of now or any past date. |
+| 3 | **Catch the conflict** | When a new fact contradicts one from a different source, Strata returns both. The agent shows you the two sources and asks which to trust instead of silently overwriting. |
+| 4 | **Trace** | One call follows a fact back to its source and forward to every fact and code decision built on it (its blast radius). |
+| 5 | **Block & restore** | Block the bad source: its facts are rejected, dependent decisions are flagged for review, and the facts they replaced come back. One Relate transaction. |
+
+<table>
+  <tr>
+    <td width="50%"><img alt="Conflict: the agent asks which source to trust" src="https://raw.githubusercontent.com/dhruvil-codes/strata/main/docs/images/playground-conflict.webp"></td>
+    <td width="50%"><img alt="Block and restore: 2 facts blocked, 2 decisions flagged, 2 facts restored" src="https://raw.githubusercontent.com/dhruvil-codes/strata/main/docs/images/playground-block.webp"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>The agent catches a cross-source conflict and asks you</sub></td>
+    <td align="center"><sub>Block &amp; restore runs in one Relate transaction</sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img alt="The Strata debugger: memory graph, timeline and components" src="https://raw.githubusercontent.com/dhruvil-codes/strata/main/docs/images/debugger.webp" width="900"><br>
+  <sub>The debugger (<code>strata</code>): scrub the timeline, compare what the agent thought with what was true, and block a source.</sub>
+</p>
+
+Agents use Strata through 8 MCP tools (`strata_remember`, `strata_remember_batch`, `strata_recall`, `strata_context`, `strata_conflicts`, `strata_trace`, `strata_quarantine`, `strata_record_decision`), the `strata` CLI, or the HTTP API. `strata install` wires it into Claude Code, Codex, Cursor, Factory Droid, Windsurf, Gemini CLI and Antigravity.
 
 ## Use case
 
@@ -14,6 +83,11 @@ Strata records what an agent learned, when it learned it, which tool call or fil
 - `(:Fact)-[:SUPERSEDES]->(:Fact)` keeps a version chain for each slot instead of overwriting prior facts.
 - `(:Decision)-[:BASED_ON]->(:Fact)` connects code and config changes to the facts that backed them, so one bad source shows its full blast radius.
 - `(:Review)-[:REJECTS]->(:Fact)` quarantines a bad source, flags dependent decisions as poisoned, and restores the prior valid fact in one transaction.
+
+<p align="center">
+  <img alt="Trace: a fact followed back to its source and forward to the decisions built on it" src="https://raw.githubusercontent.com/dhruvil-codes/strata/main/docs/images/playground-trace.webp" width="900"><br>
+  <sub>Trace: one fact, its source episode, and its blast radius across later facts and decisions.</sub>
+</p>
 
 ## How it uses Relate
 
@@ -188,3 +262,16 @@ strata trace ep_stale_openai_v028 --db demo\strata-real.rl
 
 - `./demo/strata.rl`: Committed single-file Relate database with a 4-day coding-agent session (Day 1 valid auth docs, Day 2 stale blog override, Day 3 code decisions ready to trace and quarantine).
 - `./strata.rl`: Per-project memory graph created by `strata install` and gitignored at the repository root.
+
+## AI-assisted development and third-party tools
+
+- **AI use.** Strata was built with significant help from AI coding agents (Factory Droid). Agents wrote and refactored large parts of the Python package, tests, benchmark harness, debugger UI and landing page, and helped verify the benchmark corpus URLs. Dhruvil Mistry directed the design, reviewed the changes, and is responsible for the result.
+- **Relate capabilities used.** Embedded Python engine (`relate-db`) with a single-file `.rl` store, uniqueness constraints, range, `FULLTEXT` and `VECTOR` indexes queried with `SEARCH`, quantified path patterns, `CALL` / `COUNT {}` / `EXISTS {}` / `COLLECT {}` subqueries, native `datetime()`, explicit ACID transactions, and the WebAssembly engine (`@relate/relate-wasm`) for the browser playground.
+- **Third-party libraries.** FastAPI, Uvicorn, Typer, Pydantic, httpx, Rich and the MCP Python SDK (package); React, Vite, Tailwind CSS and lucide-react (UI and landing page); pytest. No hosted models or API keys are needed at runtime.
+- **Prior work.** The repository was started during the contest period; no earlier code was reused.
+
+Relate and Neo4j are trademarks of Neo4j, Inc. Strata is an independent project and is not affiliated with or endorsed by Neo4j.
+
+## License
+
+[Apache-2.0](LICENSE)
